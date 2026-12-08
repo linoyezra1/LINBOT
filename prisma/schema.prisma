@@ -37,3 +37,92 @@ model SocialWebhookEvent {
   id        String   @id
   createdAt DateTime @default(now())
 }
+
+model ClinicProfile {
+  tenantId    String             @id
+  name        String
+  address     String             @default("")
+  hoursJson   String             @default("[]")
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+  treatments  ClinicTreatment[]
+  clients     ClinicClient[]
+  appointments ClinicAppointment[]
+  notices     ClinicNotice[]
+}
+
+model ClinicTreatment {
+  id                        String        @id
+  tenantId                  String
+  clinic                    ClinicProfile @relation(fields: [tenantId], references: [tenantId], onDelete: Cascade)
+  name                      String
+  durationMin               Int           @default(60)
+  noShowFee                 Int           @default(0)
+  requiresHealthDeclaration Boolean       @default(false)
+  cancellationWindowHours   Int           @default(24)
+  cancellationFeeText       String        @default("")
+  createdAt                 DateTime      @default(now())
+  updatedAt                 DateTime      @updatedAt
+  appointments              ClinicAppointment[]
+
+  @@index([tenantId])
+}
+
+model ClinicClient {
+  id                  String        @id
+  tenantId            String
+  clinic              ClinicProfile @relation(fields: [tenantId], references: [tenantId], onDelete: Cascade)
+  name                String
+  phone               String        @default("")
+  phoneKey            String        @default("")
+  botStep             String        @default("idle")
+  pendingDate         String        @default("")
+  activeAppointmentId String        @default("")
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+  appointments        ClinicAppointment[]
+
+  @@index([phoneKey])
+  @@index([tenantId])
+}
+
+model ClinicAppointment {
+  id          String          @id
+  tenantId    String
+  clinic      ClinicProfile   @relation(fields: [tenantId], references: [tenantId], onDelete: Cascade)
+  clientId    String
+  client      ClinicClient    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  treatmentId String
+  treatment   ClinicTreatment @relation(fields: [treatmentId], references: [id], onDelete: Cascade)
+  start       DateTime
+  durationMin Int             @default(60)
+  status      String          @default("RESERVED")
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  reminders   AppointmentReminder[]
+
+  @@index([tenantId, status, start])
+  @@index([clientId, start])
+}
+
+model AppointmentReminder {
+  id            String            @id @default(cuid())
+  appointmentId String
+  appointment   ClinicAppointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  kind          String
+  sentAt        DateTime          @default(now())
+
+  @@unique([appointmentId, kind])
+}
+
+model ClinicNotice {
+  id            String        @id @default(cuid())
+  tenantId      String
+  clinic        ClinicProfile @relation(fields: [tenantId], references: [tenantId], onDelete: Cascade)
+  appointmentId String        @default("")
+  clientId      String        @default("")
+  body          String
+  createdAt     DateTime      @default(now())
+
+  @@index([tenantId, createdAt])
+}

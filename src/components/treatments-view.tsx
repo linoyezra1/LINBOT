@@ -6,10 +6,12 @@ import { Field } from "@/components/field"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { formatMoney, uid } from "@/lib/format"
 import { useApp } from "@/lib/store"
+import { defaultCancellationFeeText } from "@/lib/treatment-policy"
 import type { ProtocolKind, Treatment } from "@/lib/types"
 
 const empty = (): Treatment => ({
@@ -22,7 +24,9 @@ const empty = (): Treatment => ({
   bufferMin: 15,
   depositAmount: 150,
   noShowFee: 350,
-  cancellationWindowHours: 72,
+  cancellationWindowHours: 24,
+  cancellationFeeText: defaultCancellationFeeText(24, 350),
+  requiresHealthDeclaration: false,
   depositOnlyHours: 3,
   returningWithinMonths: 12,
   newClientAfterMonths: 14,
@@ -124,7 +128,7 @@ export function TreatmentsView() {
                     onChange={(event) => setEditing({ ...editing, noShowFee: Number(event.target.value) })}
                   />
                 </Field>
-                <Field label="ללא דמי ביטול אם נותרו לפחות (שעות)" hint="לדוגמה 72.">
+                <Field label="ללא דמי ביטול אם נותרו לפחות (שעות)" hint="ברירת מחדל 24. זה גם המספר שנשלח באישור התור.">
                   <Input
                     type="number"
                     value={editing.cancellationWindowHours}
@@ -160,10 +164,30 @@ export function TreatmentsView() {
                   onChange={(event) => setEditing({ ...editing, bufferMin: Number(event.target.value) })}
                 />
               </Field>
-              <Field label="פרוטוקול" hint="מיקרופיגמנטציה בטיפול ראשון דורשת סינון ותמונת גבות. הצהרת בריאות נשלחת לפני כל תור.">
+              <Field label="טקסט דמי ביטול" hint="נשלח אם מבקשים לשנות או לבטל בתוך חלון השעות.">
+                <Textarea
+                  value={editing.cancellationFeeText}
+                  onChange={(event) => setEditing({ ...editing, cancellationFeeText: event.target.value })}
+                />
+              </Field>
+              <label className="flex items-center justify-between gap-3 text-sm">
+                חובה הצהרת בריאות לפני כל תור
+                <Switch
+                  checked={editing.requiresHealthDeclaration}
+                  onCheckedChange={(checked) => setEditing({ ...editing, requiresHealthDeclaration: checked })}
+                />
+              </label>
+              <Field label="פרוטוקול" hint="מיקרופיגמנטציה בטיפול ראשון דורשת סינון ותמונת גבות. הצהרת בריאות נשלחת בוואטסאפ רק אחרי אישור הגעה.">
                 <Select
                   value={editing.protocol}
-                  onValueChange={(value) => setEditing({ ...editing, protocol: (value as ProtocolKind) || "regular" })}
+                  onValueChange={(value) => {
+                    const protocol = (value as ProtocolKind) || "regular"
+                    setEditing({
+                      ...editing,
+                      protocol,
+                      requiresHealthDeclaration: protocol === "micropigmentation" ? true : editing.requiresHealthDeclaration,
+                    })
+                  }}
                 >
                   <SelectTrigger className="w-full">
                     <SelectValue />

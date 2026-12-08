@@ -11,6 +11,8 @@ export type Treatment = {
   depositAmount: number
   noShowFee: number
   cancellationWindowHours: number
+  cancellationFeeText: string
+  requiresHealthDeclaration: boolean
   depositOnlyHours: number
   returningWithinMonths: number
   newClientAfterMonths: number

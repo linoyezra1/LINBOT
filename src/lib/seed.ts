@@ -1,4 +1,5 @@
 import type { AppData, DayHours } from "@/lib/types"
+import { defaultCancellationFeeText } from "@/lib/treatment-policy"
 import { addDays, addMonths, ymd } from "@/lib/format"
 
 function at(dayOffset: number, hours: number, minutes = 0) {
@@ -95,11 +96,11 @@ export function createSeed(): AppData {
         "הנחיות קצרות אחרי הטיפול:\n• אחרי הרמת ריסים לא להרטיב את הריסים 24 שעות.\n• לא להיכנס לסאונה באותו יום.\nנשמח לראות אותך שוב.",
     },
     treatments: [
-      { id: "t-micro", name: "מיקרובליידינג", price: 1400, durationMin: 90, newClientPrice: 1800, newClientDurationMin: 150, bufferMin: 20, depositAmount: 200, noShowFee: 400, cancellationWindowHours: 72, depositOnlyHours: 3, returningWithinMonths: 12, newClientAfterMonths: 14, protocol: "micropigmentation", active: true },
-      { id: "t-combo", name: "שיטה משולבת", price: 1600, durationMin: 120, newClientPrice: 2000, newClientDurationMin: 180, bufferMin: 20, depositAmount: 200, noShowFee: 400, cancellationWindowHours: 72, depositOnlyHours: 3, returningWithinMonths: 12, newClientAfterMonths: 14, protocol: "micropigmentation", active: true },
-      { id: "t-powder", name: "פודרה", price: 1400, durationMin: 90, newClientPrice: 1700, newClientDurationMin: 150, bufferMin: 20, depositAmount: 200, noShowFee: 400, cancellationWindowHours: 72, depositOnlyHours: 3, returningWithinMonths: 12, newClientAfterMonths: 14, protocol: "micropigmentation", active: true },
-      { id: "t-brows", name: "עיצוב גבות", price: 90, durationMin: 30, newClientPrice: 120, newClientDurationMin: 40, bufferMin: 10, depositAmount: 50, noShowFee: 90, cancellationWindowHours: 24, depositOnlyHours: 3, returningWithinMonths: 3, newClientAfterMonths: 6, protocol: "regular", active: true },
-      { id: "t-lash", name: "הרמת ריסים", price: 180, durationMin: 45, newClientPrice: 220, newClientDurationMin: 60, bufferMin: 15, depositAmount: 50, noShowFee: 180, cancellationWindowHours: 24, depositOnlyHours: 3, returningWithinMonths: 3, newClientAfterMonths: 6, protocol: "regular", active: true },
+      { id: "t-micro", name: "מיקרובליידינג", price: 1400, durationMin: 90, newClientPrice: 1800, newClientDurationMin: 150, bufferMin: 20, depositAmount: 200, noShowFee: 400, cancellationWindowHours: 72, cancellationFeeText: defaultCancellationFeeText(72, 400), requiresHealthDeclaration: true, depositOnlyHours: 3, returningWithinMonths: 12, newClientAfterMonths: 14, protocol: "micropigmentation", active: true },
+      { id: "t-combo", name: "שיטה משולבת", price: 1600, durationMin: 120, newClientPrice: 2000, newClientDurationMin: 180, bufferMin: 20, depositAmount: 200, noShowFee: 400, cancellationWindowHours: 72, cancellationFeeText: defaultCancellationFeeText(72, 400), requiresHealthDeclaration: true, depositOnlyHours: 3, returningWithinMonths: 12, newClientAfterMonths: 14, protocol: "micropigmentation", active: true },
+      { id: "t-powder", name: "פודרה", price: 1400, durationMin: 90, newClientPrice: 1700, newClientDurationMin: 150, bufferMin: 20, depositAmount: 200, noShowFee: 400, cancellationWindowHours: 72, cancellationFeeText: defaultCancellationFeeText(72, 400), requiresHealthDeclaration: true, depositOnlyHours: 3, returningWithinMonths: 12, newClientAfterMonths: 14, protocol: "micropigmentation", active: true },
+      { id: "t-brows", name: "עיצוב גבות", price: 90, durationMin: 30, newClientPrice: 120, newClientDurationMin: 40, bufferMin: 10, depositAmount: 50, noShowFee: 90, cancellationWindowHours: 24, cancellationFeeText: defaultCancellationFeeText(24, 90), requiresHealthDeclaration: false, depositOnlyHours: 3, returningWithinMonths: 3, newClientAfterMonths: 6, protocol: "regular", active: true },
+      { id: "t-lash", name: "הרמת ריסים", price: 180, durationMin: 45, newClientPrice: 220, newClientDurationMin: 60, bufferMin: 15, depositAmount: 50, noShowFee: 180, cancellationWindowHours: 24, cancellationFeeText: defaultCancellationFeeText(24, 180), requiresHealthDeclaration: false, depositOnlyHours: 3, returningWithinMonths: 3, newClientAfterMonths: 6, protocol: "regular", active: true },
     ],
     members: [
       { id: "m-lin", name: "לין", role: "admin" },

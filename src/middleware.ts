@@ -1,14 +1,21 @@
 import { NextResponse } from "next/server"
 import type { NextRequest } from "next/server"
 
-function isWhatsapp(pathname: string) {
-  return pathname === "/api/whatsapp" || pathname.startsWith("/api/whatsapp/")
+function isPublicApi(pathname: string) {
+  return (
+    pathname === "/api/whatsapp" ||
+    pathname.startsWith("/api/whatsapp/") ||
+    pathname === "/api/calendar" ||
+    pathname.startsWith("/api/calendar/") ||
+    pathname === "/api/clinic" ||
+    pathname.startsWith("/api/clinic/")
+  )
 }
 
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl
 
-  if (isWhatsapp(pathname)) {
+  if (isPublicApi(pathname)) {
     const url = request.nextUrl.clone()
     url.pathname = pathname.replace(/\/+$/, "")
     if (url.pathname !== pathname) return NextResponse.rewrite(url)

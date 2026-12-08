@@ -1,6 +1,6 @@
 "use client"
 
-import { createContext, useContext, useEffect, useMemo, useState } from "react"
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 import {
   bookAppointment,
@@ -29,6 +29,8 @@ import type {
   Treatment,
 } from "@/lib/types"
 import { uid } from "@/lib/format"
+import { cancellationFeeTextOf } from "@/lib/treatment-policy"
+import { publishAppointment } from "@/lib/whatsapp/publish-client"
 
 const KEY = "linbot-clinic-v1"
 
@@ -54,6 +56,9 @@ function withTreatmentPolicy(data: AppData): AppData {
       depositAmount: numberOr(item.depositAmount, legacy.depositAmount, 150),
       noShowFee: numberOr(item.noShowFee, legacy.noShowFee, 350),
       cancellationWindowHours: numberOr(item.cancellationWindowHours, legacy.cancellationWindowHours, 72),
+      cancellationFeeText: cancellationFeeTextOf(item),
+      requiresHealthDeclaration:
+        typeof item.requiresHealthDeclaration === "boolean" ? item.requiresHealthDeclaration : item.protocol === "micropigmentation",
       depositOnlyHours: numberOr(item.depositOnlyHours, legacy.depositOnlyHours, 3),
       returningWithinMonths: numberOr(item.returningWithinMonths, legacy.returningWithinMonths, 12),
       newClientAfterMonths: numberOr(item.newClientAfterMonths, legacy.newClientAfterMonths, 14),
@@ -131,6 +136,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, [])
 
+  const knownAppointments = useRef<Map<string, string> | null>(null)
+  const appliedFromServer = useRef(new Set<string>())
+
   useEffect(() => {
     if (!data) return
     try {
@@ -139,6 +147,110 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       toast.error("לא הצלחתי לשמור את הנתונים בדפדפן. כדאי להקטין תמונות בגלריה.")
     }
   }, [data])
+
+  useEffect(() => {
+    if (!data) return
+    const current = new Map(data.appointments.map((item) => [item.id, item.status]))
+    if (!knownAppointments.current) {
+      knownAppointments.current = current
+      return
+    }
+    for (const [id, status] of current) {
+      const previous = knownAppointments.current.get(id)
+      const marker = `${id}:${status}`
+      if (appliedFromServer.current.has(marker)) continue
+      const becameClosed = (status === "reserved" || status === "confirmed") && previous !== status
+      const becameCancelled = status === "cancelled" && previous && previous !== "cancelled"
+      if (becameClosed || becameCancelled) void publishAppointment(data, id).catch(() => undefined)
+    }
+    knownAppointments.current = current
+  }, [data])
+
+  useEffect(() => {
+    if (!data) return
+    const tenantId = data.settings.tenantId || "clinic-lin"
+    const pull = async () => {
+      const response = await fetch(`/api/clinic/appointments?tenantId=${encodeURIComponent(tenantId)}`)
+      if (!response.ok) return
+      const body = (await response.json()) as {
+        appointments?: {
+          id: string
+          clientId: string
+          clientName: string
+          clientPhone: string
+          treatmentId: string
+          start: string
+          durationMin: number
+          status: string
+        }[]
+        notices?: { id: string; clientId: string; appointmentId: string; body: string; createdAt: string }[]
+      }
+      setData((prev) => {
+        if (!prev) return prev
+        let appointments = prev.appointments
+        let alerts = prev.alerts
+        let changed = false
+        for (const item of body.appointments || []) {
+          const localStatus = item.status === "CONFIRMED" ? "confirmed" : item.status === "RESCHEDULING" || item.status === "CANCELLED" ? "cancelled" : item.status === "RESERVED" ? "reserved" : ""
+          if (!localStatus) continue
+          const existing = appointments.find((appointment) => appointment.id === item.id)
+          if (existing) {
+            if (existing.status === localStatus) continue
+            appliedFromServer.current.add(`${item.id}:${localStatus}`)
+            appointments = appointments.map((appointment) => (appointment.id === item.id ? { ...appointment, status: localStatus } : appointment))
+            changed = true
+            continue
+          }
+          if (localStatus === "cancelled") continue
+          const staffId = prev.staff[0]?.id
+          if (!staffId) continue
+          appliedFromServer.current.add(`${item.id}:reserved`)
+          appointments = [
+            ...appointments,
+            {
+              id: item.id,
+              clientId: item.clientId,
+              staffId,
+              treatmentId: item.treatmentId,
+              start: item.start,
+              status: "reserved",
+              seriesIndex: 1,
+              standing: "returning",
+              durationMin: item.durationMin,
+              bufferMin: 0,
+              price: 0,
+              depositDue: 0,
+              depositPaid: false,
+              balancePaid: false,
+              invoiceIssued: false,
+            },
+          ]
+          changed = true
+        }
+        for (const notice of body.notices || []) {
+          if (alerts.some((alert) => alert.id === notice.id)) continue
+          alerts = [
+            {
+              id: notice.id,
+              kind: "cancel",
+              title: "בקשת שינוי תור מוואטסאפ",
+              body: notice.body,
+              at: notice.createdAt,
+              clientId: notice.clientId,
+              appointmentId: notice.appointmentId,
+            },
+            ...alerts,
+          ]
+          changed = true
+        }
+        return changed ? { ...prev, appointments, alerts } : prev
+      })
+    }
+    const timer = window.setInterval(() => {
+      void pull().catch(() => undefined)
+    }, 30000)
+    return () => window.clearInterval(timer)
+  }, [data?.settings.tenantId])
 
   const api = useMemo<Store | null>(() => {
     if (!data) return null

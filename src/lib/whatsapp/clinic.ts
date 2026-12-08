@@ -1,0 +1,410 @@
+import { Prisma } from "@prisma/client"
+import { prisma } from "@/lib/prisma"
+import { cancellationFeeTextOf } from "@/lib/treatment-policy"
+import { phoneKey } from "@/lib/whatsapp/phone"
+import { formatDateIL, formatTimeIL, hoursUntil, jerusalemParts, jerusalemWeekday, zonedDate } from "@/lib/whatsapp/time"
+import { publicOrigin, sendContentTemplate } from "@/lib/whatsapp/content"
+
+const ACTIVE = ["RESERVED", "CONFIRMED"]
+
+export type ClinicHours = { day: number; closed: boolean; open: string; close: string }
+
+export type AppointmentSync = {
+  tenantId: string
+  studioName: string
+  address?: string
+  hours?: ClinicHours[]
+  client: { id: string; name: string; phone: string }
+  treatment: {
+    id: string
+    name: string
+    durationMin: number
+    noShowFee: number
+    requiresHealthDeclaration: boolean
+    cancellationWindowHours: number
+    cancellationFeeText?: string
+  }
+  appointment: { id: string; start: string; durationMin: number; status: string }
+}
+
+function dbStatus(status: string) {
+  const value = status.toUpperCase()
+  if (value === "CANCELED") return "CANCELLED"
+  if (["CANCELLED", "CONFIRMED", "RESCHEDULING", "COMPLETED", "NO_SHOW", "PENDING_DECLARATION", "RESERVED"].includes(value)) {
+    return value
+  }
+  return "RESERVED"
+}
+
+const appointmentInclude = { treatment: true, client: true, clinic: true, reminders: true } as const
+
+export type AppointmentRow = Prisma.ClinicAppointmentGetPayload<{ include: typeof appointmentInclude }>
+
+function feeOf(treatment: { cancellationWindowHours: number; noShowFee: number; cancellationFeeText: string }) {
+  return cancellationFeeTextOf(treatment)
+}
+
+export async function saveSyncedAppointment(input: AppointmentSync) {
+  const tenantId = input.tenantId || "clinic-lin"
+  const start = new Date(input.appointment.start)
+  if (Number.isNaN(start.getTime())) return null
+  const status = dbStatus(input.appointment.status)
+  if (status === "PENDING_DECLARATION") return null
+  await prisma.clinicProfile.upsert({
+    where: { tenantId },
+    create: {
+      tenantId,
+      name: input.studioName || tenantId,
+      address: input.address || process.env.CLINIC_ADDRESS || "",
+      hoursJson: JSON.stringify(input.hours || []),
+    },
+    update: {
+      name: input.studioName || tenantId,
+      ...(input.address ? { address: input.address } : {}),
+      ...(input.hours ? { hoursJson: JSON.stringify(input.hours) } : {}),
+    },
+  })
+  await prisma.clinicTreatment.upsert({
+    where: { id: input.treatment.id },
+    create: {
+      id: input.treatment.id,
+      tenantId,
+      name: input.treatment.name,
+      durationMin: input.treatment.durationMin,
+      noShowFee: input.treatment.noShowFee,
+      requiresHealthDeclaration: input.treatment.requiresHealthDeclaration,
+      cancellationWindowHours: input.treatment.cancellationWindowHours || 24,
+      cancellationFeeText: cancellationFeeTextOf(input.treatment),
+    },
+    update: {
+      name: input.treatment.name,
+      durationMin: input.treatment.durationMin,
+      noShowFee: input.treatment.noShowFee,
+      requiresHealthDeclaration: input.treatment.requiresHealthDeclaration,
+      cancellationWindowHours: input.treatment.cancellationWindowHours || 24,
+      cancellationFeeText: cancellationFeeTextOf(input.treatment),
+    },
+  })
+  await prisma.clinicClient.upsert({
+    where: { id: input.client.id },
+    create: {
+      id: input.client.id,
+      tenantId,
+      name: input.client.name,
+      phone: input.client.phone,
+      phoneKey: phoneKey(input.client.phone),
+    },
+    update: {
+      name: input.client.name,
+      phone: input.client.phone,
+      phoneKey: phoneKey(input.client.phone),
+    },
+  })
+  const existing = await prisma.clinicAppointment.findUnique({ where: { id: input.appointment.id } })
+  const protectedStatus = existing && ["CONFIRMED", "RESCHEDULING"].includes(existing.status) && status === "RESERVED"
+  const nextStatus = protectedStatus ? existing.status : status
+  const saved = await prisma.clinicAppointment.upsert({
+    where: { id: input.appointment.id },
+    create: {
+      id: input.appointment.id,
+      tenantId,
+      clientId: input.client.id,
+      treatmentId: input.treatment.id,
+      start,
+      durationMin: input.appointment.durationMin || input.treatment.durationMin,
+      status: nextStatus,
+    },
+    update: {
+      start,
+      durationMin: input.appointment.durationMin || input.treatment.durationMin,
+      status: nextStatus,
+      treatmentId: input.treatment.id,
+    },
+    include: appointmentInclude,
+  })
+  if ((nextStatus === "RESERVED" || nextStatus === "CONFIRMED") && start.getTime() > Date.now() - 5 * 60 * 1000) {
+    await sendBookedTemplate(saved)
+  }
+  return saved
+}
+
+export async function sendBookedTemplate(appointment: AppointmentRow) {
+  const claimed = await claimReminder(appointment.id, "booked")
+  if (!claimed) return false
+  const sent = await sendContentTemplate({
+    to: appointment.client.phone,
+    contentSid: process.env.TWILIO_CONTENT_APPOINTMENT_BOOKED || "",
+    variables: {
+      "1": appointment.client.name,
+      "2": appointment.treatment.name,
+      "3": formatDateIL(appointment.start),
+      "4": formatTimeIL(appointment.start),
+      "5": String(appointment.treatment.cancellationWindowHours || 24),
+      "6": appointment.clinic.name,
+      "7": appointment.id,
+    },
+  })
+  if (!sent) await releaseReminder(appointment.id, "booked")
+  return sent
+}
+
+async function claimReminder(appointmentId: string, kind: string) {
+  try {
+    await prisma.appointmentReminder.create({ data: { appointmentId, kind } })
+    return true
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return false
+    throw error
+  }
+}
+
+async function releaseReminder(appointmentId: string, kind: string) {
+  await prisma.appointmentReminder.deleteMany({ where: { appointmentId, kind } })
+}
+
+export async function clientByPhone(from: string) {
+  const key = phoneKey(from)
+  if (!key) return null
+  return prisma.clinicClient.findFirst({
+    where: { phoneKey: key },
+    orderBy: { updatedAt: "desc" },
+    include: { clinic: true },
+  })
+}
+
+export async function appointmentById(id: string) {
+  if (!id) return null
+  return prisma.clinicAppointment.findUnique({ where: { id }, include: appointmentInclude })
+}
+
+export async function upcomingAppointment(clientId: string) {
+  return prisma.clinicAppointment.findFirst({
+    where: { clientId, status: { in: ACTIVE }, start: { gt: new Date() } },
+    orderBy: { start: "asc" },
+    include: appointmentInclude,
+  })
+}
+
+export function openDayLines(hoursJson: string, now = new Date()) {
+  let hours: ClinicHours[] = []
+  try {
+    const parsed = JSON.parse(hoursJson) as ClinicHours[]
+    if (Array.isArray(parsed)) hours = parsed
+  } catch {
+    hours = []
+  }
+  if (!hours.length) return ""
+  const lines: string[] = []
+  for (let offset = 0; offset < 14 && lines.length < 6; offset += 1) {
+    const probe = new Date(now.getTime() + offset * 86400000)
+    const parts = jerusalemParts(probe)
+    const weekday = jerusalemWeekday(probe)
+    const day = hours.find((item) => item.day === weekday)
+    if (!day || day.closed) continue
+    lines.push(`${String(parts.day).padStart(2, "0")}/${String(parts.month).padStart(2, "0")}`)
+  }
+  return lines.length ? `ימים פנויים בקרוב: ${lines.join(", ")}.` : ""
+}
+
+export function appointmentWhen(start: Date) {
+  return { date: formatDateIL(start), time: formatTimeIL(start) }
+}
+
+export function feeText(appointment: AppointmentRow) {
+  return feeOf(appointment.treatment)
+}
+
+export function canChangeFree(appointment: AppointmentRow, now = new Date()) {
+  return hoursUntil(appointment.start, now) > appointment.treatment.cancellationWindowHours
+}
+
+export async function markConfirmed(id: string) {
+  return prisma.clinicAppointment.update({
+    where: { id },
+    data: { status: "CONFIRMED" },
+    include: appointmentInclude,
+  })
+}
+
+export async function markRescheduling(id: string) {
+  return prisma.clinicAppointment.update({
+    where: { id },
+    data: { status: "RESCHEDULING" },
+    include: appointmentInclude,
+  })
+}
+
+export async function setConversation(clientId: string, botStep: string, pendingDate = "", activeAppointmentId = "") {
+  return prisma.clinicClient.update({
+    where: { id: clientId },
+    data: { botStep, pendingDate, ...(activeAppointmentId ? { activeAppointmentId } : {}) },
+  })
+}
+
+export async function addNotice(input: { tenantId: string; clientId: string; appointmentId: string; body: string }) {
+  return prisma.clinicNotice.create({ data: input })
+}
+
+export function declarationUrl(clientId: string, appointmentId: string) {
+  return `${publicOrigin()}/declare/${encodeURIComponent(clientId)}?appointment=${encodeURIComponent(appointmentId)}`
+}
+
+export async function bookReplacement(input: {
+  source: AppointmentRow
+  start: Date
+}) {
+  const clash = await prisma.clinicAppointment.findFirst({
+    where: {
+      tenantId: input.source.tenantId,
+      status: { in: ACTIVE },
+      start: input.start,
+    },
+  })
+  if (clash) return { ok: false as const, reason: "taken" as const }
+  const created = await prisma.clinicAppointment.create({
+    data: {
+      id: `a-${crypto.randomUUID().slice(0, 8)}`,
+      tenantId: input.source.tenantId,
+      clientId: input.source.clientId,
+      treatmentId: input.source.treatmentId,
+      start: input.start,
+      durationMin: input.source.durationMin,
+      status: "RESERVED",
+    },
+    include: appointmentInclude,
+  })
+  await prisma.clinicClient.update({
+    where: { id: input.source.clientId },
+    data: { botStep: "idle", pendingDate: "", activeAppointmentId: created.id },
+  })
+  await sendBookedTemplate(created)
+  return { ok: true as const, appointment: created }
+}
+
+export function withinHours(hoursJson: string, start: Date) {
+  let hours: ClinicHours[] = []
+  try {
+    const parsed = JSON.parse(hoursJson) as ClinicHours[]
+    if (Array.isArray(parsed)) hours = parsed
+  } catch {
+    return true
+  }
+  if (!hours.length) return true
+  const day = hours.find((item) => item.day === jerusalemWeekday(start))
+  if (!day || day.closed) return false
+  const parts = jerusalemParts(start)
+  const minute = parts.hour * 60 + parts.minute
+  const open = clockMinutes(day.open)
+  const close = clockMinutes(day.close)
+  return minute >= open && minute < close
+}
+
+function clockMinutes(value: string) {
+  const [hour, minute] = value.split(":").map((part) => Number(part))
+  return (hour || 0) * 60 + (minute || 0)
+}
+
+export function composeStart(year: number, month: number, day: number, hour: number, minute: number) {
+  return zonedDate(year, month, day, hour, minute)
+}
+
+export async function sweepReminders(now = new Date()) {
+  const horizon = new Date(now.getTime() + 26 * 36e5)
+  const rows = await prisma.clinicAppointment.findMany({
+    where: { status: { in: ACTIVE }, start: { gt: now, lt: horizon } },
+    include: appointmentInclude,
+  })
+  for (const appointment of rows) {
+    const hours = hoursUntil(appointment.start, now)
+    if (isTomorrow(appointment.start, now) && hours > 2) {
+      await sendReminder(appointment, "reminder_24h", {
+        to: appointment.client.phone,
+        contentSid: process.env.TWILIO_CONTENT_REMINDER_24H || "",
+        variables: {
+          "1": appointment.client.name,
+          "2": formatDateIL(appointment.start),
+          "3": formatTimeIL(appointment.start),
+          "4": appointment.treatment.name,
+          "5": appointment.clinic.name,
+        },
+      })
+    }
+    if (hours <= 2) {
+      const address = appointment.clinic.address || appointment.clinic.name
+      await sendReminder(appointment, "reminder_2h", {
+        to: appointment.client.phone,
+        contentSid: process.env.TWILIO_CONTENT_REMINDER_2H || "",
+        variables: {
+          "1": appointment.client.name,
+          "2": formatTimeIL(appointment.start),
+          "3": appointment.treatment.name,
+          "4": appointment.clinic.name,
+          "5": encodeURIComponent(address),
+        },
+      })
+    }
+  }
+}
+
+function isTomorrow(start: Date, now: Date) {
+  const appointment = jerusalemParts(start)
+  const today = jerusalemParts(now)
+  const startDay = Date.UTC(appointment.year, appointment.month - 1, appointment.day)
+  const todayDay = Date.UTC(today.year, today.month - 1, today.day)
+  return startDay - todayDay === 86400000
+}
+
+async function sendReminder(
+  appointment: AppointmentRow,
+  kind: string,
+  message: { to: string; contentSid: string; variables: Record<string, string> },
+) {
+  if (appointment.reminders.some((item) => item.kind === kind)) return
+  const claimed = await claimReminder(appointment.id, kind)
+  if (!claimed) return
+  const sent = await sendContentTemplate(message)
+  if (!sent) await releaseReminder(appointment.id, kind)
+}
+
+export async function clinicFeed(tenantId: string) {
+  const since = new Date(Date.now() - 14 * 86400000)
+  const [appointments, notices] = await Promise.all([
+    prisma.clinicAppointment.findMany({
+      where: { tenantId, updatedAt: { gt: since } },
+      include: { client: true, treatment: true },
+      orderBy: { start: "asc" },
+    }),
+    prisma.clinicNotice.findMany({
+      where: { tenantId },
+      orderBy: { createdAt: "desc" },
+      take: 30,
+    }),
+  ])
+  return {
+    appointments: appointments.map((item) => ({
+      id: item.id,
+      clientId: item.clientId,
+      clientName: item.client.name,
+      clientPhone: item.client.phone,
+      treatmentId: item.treatmentId,
+      treatmentName: item.treatment.name,
+      start: item.start.toISOString(),
+      durationMin: item.durationMin,
+      status: item.status,
+    })),
+    notices: notices.map((item) => ({
+      id: item.id,
+      clientId: item.clientId,
+      appointmentId: item.appointmentId,
+      body: item.body,
+      createdAt: item.createdAt.toISOString(),
+    })),
+  }
+}
+
+export async function calendarRecord(appointmentId: string) {
+  return prisma.clinicAppointment.findUnique({
+    where: { id: appointmentId },
+    include: { clinic: true, treatment: true, client: true },
+  })
+}
