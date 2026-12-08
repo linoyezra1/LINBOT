@@ -16,11 +16,11 @@ export async function POST(request: Request) {
     return new Response("invalid json", { status: 400 })
   }
   const eventId = body.id || request.headers.get("x-zernio-event-id") || request.headers.get("x-late-event-id") || ""
-  if (!takeEvent(eventId || `${body.event || "event"}:${raw.slice(0, 80)}`)) {
+  if (!(await takeEvent(eventId || `${body.event || "event"}:${raw.slice(0, 80)}`))) {
     return new Response(null, { status: 200 })
   }
   if (body.event === "profile.connected" || body.event === "account.connected" || body.event === "account.disconnected") {
-    applyConnection(body)
+    await applyConnection(body)
   }
   return new Response(null, { status: 200 })
 }

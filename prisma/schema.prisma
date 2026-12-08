@@ -1,0 +1,39 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model ClinicSocialIntegration {
+  tenantId        String          @id
+  name            String
+  zernioProfileId String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  accounts        SocialAccount[]
+}
+
+model SocialAccount {
+  id          String                  @id @default(cuid())
+  tenantId    String
+  clinic      ClinicSocialIntegration @relation(fields: [tenantId], references: [tenantId], onDelete: Cascade)
+  platform    String
+  accountId   String                  @default("")
+  username    String                  @default("")
+  status      String                  @default("disconnected")
+  connectedAt DateTime?
+  createdAt   DateTime                @default(now())
+  updatedAt   DateTime                @updatedAt
+
+  @@unique([tenantId, platform])
+  @@index([tenantId])
+}
+
+model SocialWebhookEvent {
+  id        String   @id
+  createdAt DateTime @default(now())
+}

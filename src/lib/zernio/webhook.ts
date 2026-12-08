@@ -1,5 +1,5 @@
 import crypto from "node:crypto"
-import { connectAccount, disconnectAccount, findTenant, isPlatform, rememberEvent } from "@/lib/zernio/store"
+import { connectAccount, disconnectAccount, ensureTenant, findTenant, isPlatform, rememberEvent } from "@/lib/zernio/store"
 
 export function signaturesMatch(secret: string, rawBody: string, header: string) {
   if (!secret || !header || rawBody == null) return false
@@ -44,10 +44,12 @@ export function connectionIds(body: WebhookBody) {
   }
 }
 
-export function applyConnection(body: WebhookBody) {
+export async function applyConnection(body: WebhookBody) {
   const event = body.event
   const ids = connectionIds(body)
-  const tenant = findTenant({ tenantId: ids.tenantId, profileId: ids.profileId })
+  const tenant =
+    (await findTenant({ tenantId: ids.tenantId, profileId: ids.profileId })) ||
+    (ids.tenantId ? await ensureTenant(ids.tenantId, ids.tenantId) : null)
   if (!tenant) return null
   const platform = ids.platform && isPlatform(ids.platform) ? ids.platform : null
   const profileEvent = event === "profile.connected" || event === "account.connected"

@@ -8,7 +8,7 @@ function profileIdFrom(json: Record<string, unknown>) {
 }
 
 export async function ensureSocialProfile(tenantId: string, name: string) {
-  const tenant = ensureTenant(tenantId, name)
+  const tenant = await ensureTenant(tenantId, name)
   if (tenant.profileId) return tenant.profileId
   let json: Record<string, unknown>
   try {
@@ -33,7 +33,7 @@ export async function ensureSocialProfile(tenantId: string, name: string) {
   }
   const profileId = profileIdFrom(json)
   if (!profileId) throw new Error("Zernio לא החזיר מזהה פרופיל")
-  saveProfileId(tenantId, profileId)
+  await saveProfileId(tenantId, profileId)
   return profileId
 }
 

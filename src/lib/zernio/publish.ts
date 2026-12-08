@@ -38,7 +38,7 @@ export async function publishClinicPost(input: {
     error.status = 400
     throw error
   }
-  const tenant = getTenant(input.tenantId)
+  const tenant = await getTenant(input.tenantId)
   if (!tenant?.profileId) {
     const error = new Error("הקליניקה עדיין לא חיברה חשבון רשתות.") as Error & { status?: number }
     error.status = 400

@@ -1,102 +1,119 @@
-import fs from "node:fs"
-import path from "node:path"
-import type { ConnectedAccount, SocialDb, SocialPlatform, TenantSocialRecord } from "@/lib/zernio/types"
+import { Prisma } from "@prisma/client"
+import type { ConnectedAccount, SocialPlatform, TenantSocialRecord } from "@/lib/zernio/types"
 import { SOCIAL_PLATFORMS } from "@/lib/zernio/types"
+import { prisma } from "@/lib/prisma"
 
-const file = path.join(process.cwd(), "data", "social-accounts.json")
+const clinicInclude = { accounts: true } as const
 
-function empty(): SocialDb {
-  return { tenants: [], eventIds: [] }
-}
+type ClinicRow = Prisma.ClinicSocialIntegrationGetPayload<{ include: typeof clinicInclude }>
 
-function read(): SocialDb {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as SocialDb
-    return {
-      tenants: Array.isArray(parsed.tenants) ? parsed.tenants : [],
-      eventIds: Array.isArray(parsed.eventIds) ? parsed.eventIds : [],
-    }
-  } catch {
-    return empty()
+function toTenant(row: ClinicRow): TenantSocialRecord {
+  return {
+    tenantId: row.tenantId,
+    name: row.name,
+    profileId: row.zernioProfileId,
+    accounts: row.accounts
+      .filter((item) => item.status === "connected")
+      .map((item) => ({
+        platform: item.platform as SocialPlatform,
+        accountId: item.accountId,
+        username: item.username,
+        connectedAt: (item.connectedAt ?? item.updatedAt).toISOString(),
+      })),
   }
 }
 
-function write(db: SocialDb) {
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(file, JSON.stringify(db, null, 2))
+export async function getTenant(tenantId: string) {
+  const row = await prisma.clinicSocialIntegration.findUnique({
+    where: { tenantId },
+    include: clinicInclude,
+  })
+  return row ? toTenant(row) : null
 }
 
-export function listTenants() {
-  return read().tenants
+export async function ensureTenant(tenantId: string, name: string) {
+  const row = await prisma.clinicSocialIntegration.upsert({
+    where: { tenantId },
+    create: { tenantId, name: name || tenantId },
+    update: name ? { name } : {},
+    include: clinicInclude,
+  })
+  return toTenant(row)
 }
 
-export function getTenant(tenantId: string) {
-  return read().tenants.find((item) => item.tenantId === tenantId) ?? null
+export async function saveProfileId(tenantId: string, profileId: string) {
+  await prisma.clinicSocialIntegration.update({
+    where: { tenantId },
+    data: { zernioProfileId: profileId },
+  })
 }
 
-export function ensureTenant(tenantId: string, name: string) {
-  const db = read()
-  const current = db.tenants.find((item) => item.tenantId === tenantId)
-  if (current) {
-    if (name && current.name !== name) {
-      current.name = name
-      write(db)
-    }
-    return current
+export async function findTenant(filters: { tenantId?: string | null; profileId?: string | null }) {
+  if (filters.tenantId) {
+    const byId = await getTenant(filters.tenantId)
+    if (byId) return byId
   }
-  const created: TenantSocialRecord = { tenantId, name: name || tenantId, profileId: null, accounts: [] }
-  db.tenants.push(created)
-  write(db)
-  return created
+  if (!filters.profileId) return null
+  const row = await prisma.clinicSocialIntegration.findFirst({
+    where: { zernioProfileId: filters.profileId },
+    include: clinicInclude,
+  })
+  return row ? toTenant(row) : null
 }
 
-export function saveProfileId(tenantId: string, profileId: string) {
-  const db = read()
-  const current = db.tenants.find((item) => item.tenantId === tenantId)
-  if (!current) return
-  current.profileId = profileId
-  write(db)
+export async function connectAccount(tenantId: string, account: ConnectedAccount, profileId?: string | null) {
+  await prisma.clinicSocialIntegration.upsert({
+    where: { tenantId },
+    create: { tenantId, name: tenantId, zernioProfileId: profileId || null },
+    update: profileId ? { zernioProfileId: profileId } : {},
+  })
+  await prisma.socialAccount.upsert({
+    where: { tenantId_platform: { tenantId, platform: account.platform } },
+    create: {
+      tenantId,
+      platform: account.platform,
+      accountId: account.accountId,
+      username: account.username,
+      status: "connected",
+      connectedAt: new Date(account.connectedAt),
+    },
+    update: {
+      accountId: account.accountId,
+      username: account.username,
+      status: "connected",
+      connectedAt: new Date(account.connectedAt),
+    },
+  })
+  return getTenant(tenantId)
 }
 
-export function findTenant(filters: { tenantId?: string | null; profileId?: string | null }) {
-  const db = read()
-  return (
-    db.tenants.find((item) => (filters.tenantId && item.tenantId === filters.tenantId) || (filters.profileId && item.profileId === filters.profileId)) ??
-    null
-  )
+export async function disconnectAccount(tenantId: string, platform: SocialPlatform) {
+  await prisma.socialAccount.upsert({
+    where: { tenantId_platform: { tenantId, platform } },
+    create: { tenantId, platform, status: "disconnected" },
+    update: { status: "disconnected" },
+  })
+  return getTenant(tenantId)
 }
 
-export function connectAccount(tenantId: string, account: ConnectedAccount, profileId?: string | null) {
-  const db = read()
-  const current = db.tenants.find((item) => item.tenantId === tenantId)
-  if (!current) return null
-  if (profileId) current.profileId = profileId
-  current.accounts = [
-    account,
-    ...current.accounts.filter((item) => item.platform !== account.platform),
-  ]
-  write(db)
-  return current
-}
-
-export function disconnectAccount(tenantId: string, platform: SocialPlatform) {
-  const db = read()
-  const current = db.tenants.find((item) => item.tenantId === tenantId)
-  if (!current) return null
-  current.accounts = current.accounts.filter((item) => item.platform !== platform)
-  write(db)
-  return current
-}
-
-export function rememberEvent(eventId: string) {
+export async function rememberEvent(eventId: string) {
   if (!eventId) return true
-  const db = read()
-  if (db.eventIds.includes(eventId)) return false
-  db.eventIds = [eventId, ...db.eventIds].slice(0, 200)
-  write(db)
-  return true
+  try {
+    await prisma.socialWebhookEvent.create({ data: { id: eventId } })
+    return true
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return false
+    throw error
+  }
 }
 
 export function isPlatform(value: string): value is SocialPlatform {
   return (SOCIAL_PLATFORMS as readonly string[]).includes(value)
+}
+
+export const DEFAULT_TENANT_ID = "clinic-lin"
+
+export function clinicTenantId(value?: string | null) {
+  const id = String(value || "").trim()
+  return id || DEFAULT_TENANT_ID
 }

@@ -1,4 +1,5 @@
 import { publishClinicPost } from "@/lib/zernio/publish"
+import { clinicTenantId } from "@/lib/zernio/store"
 
 export const runtime = "nodejs"
 
@@ -10,14 +11,13 @@ export async function POST(request: Request) {
     mediaKind?: "image" | "video"
     platforms?: string[]
   } | null
-  if (!body?.tenantId) return Response.json({ error: "חסרה קליניקה." }, { status: 400 })
   try {
     const result = await publishClinicPost({
-      tenantId: body.tenantId,
-      caption: body.caption || "",
-      mediaUrl: body.mediaUrl || "",
-      mediaKind: body.mediaKind === "video" ? "video" : "image",
-      platforms: body.platforms || [],
+      tenantId: clinicTenantId(body?.tenantId),
+      caption: body?.caption || "",
+      mediaUrl: body?.mediaUrl || "",
+      mediaKind: body?.mediaKind === "video" ? "video" : "image",
+      platforms: body?.platforms || [],
     })
     return Response.json(result)
   } catch (error) {

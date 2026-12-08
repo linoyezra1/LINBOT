@@ -4,15 +4,20 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
-    "start": "next start"
+    "build": "prisma generate && next build",
+    "start": "prisma migrate deploy && node scripts/import-social-json.mjs && next start",
+    "db:migrate": "prisma migrate deploy",
+    "db:import-social": "node scripts/import-social-json.mjs",
+    "postinstall": "prisma generate"
   },
   "dependencies": {
     "@base-ui/react": "^1.6.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.28.0",
+    "@prisma/client": "^6.19.2",
     "next": "16.2.12",
+    "prisma": "^6.19.2",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "shadcn": "^4.16.1",
