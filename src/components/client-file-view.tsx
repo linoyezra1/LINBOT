@@ -1,0 +1,546 @@
+"use client"
+
+import Link from "next/link"
+import { useRef, useState } from "react"
+import { toast } from "sonner"
+import { ArrowRight, Play } from "lucide-react"
+import { PageBody, PageHeader } from "@/components/app-shell"
+import { MEDIA_TONES, StatusBadge } from "@/components/badges"
+import { BookDialog } from "@/components/book-dialog"
+import { Field } from "@/components/field"
+import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Textarea } from "@/components/ui/textarea"
+import { DAY_NAMES, formatDateOnly, formatMoney, formatTime, formatWhen, startOfDay } from "@/lib/format"
+import { balanceDue, paymentLabel, treatmentOf } from "@/lib/rules"
+import { useApp } from "@/lib/store"
+import type { Appointment, MediaItem, SocialPlatform } from "@/lib/types"
+import { cn } from "@/lib/utils"
+
+const PHASES: Record<MediaItem["phase"], string> = {
+  before: "לפני",
+  after: "אחרי",
+  brow: "אישור גבה",
+  other: "כללי",
+}
+
+export function ClientFileView({ id }: { id: string }) {
+  const { data, saveClient, addMedia, publish, issueInvoice, markPaid } = useApp()
+  const client = data.clients.find((item) => item.id === id)
+  const [bookOpen, setBookOpen] = useState(false)
+  const [publishOpen, setPublishOpen] = useState(false)
+  const [publishMediaId, setPublishMediaId] = useState<string | null>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [phase, setPhase] = useState<MediaItem["phase"]>("after")
+
+  if (!client) {
+    return (
+      <>
+        <PageHeader title="התיק לא נמצא" back={<Back />} />
+        <PageBody>
+          <Link href="/clients" className="text-sm text-primary">
+            חזרה ללקוחות
+          </Link>
+        </PageBody>
+      </>
+    )
+  }
+
+  const appointments = data.appointments
+    .filter((item) => item.clientId === client.id)
+    .sort((a, b) => b.start.localeCompare(a.start))
+  const media = data.media.filter((item) => item.clientId === client.id)
+  const declarations = data.declarations.filter((item) => item.clientId === client.id)
+  const posts = data.posts.filter((item) => item.clientId === client.id)
+
+  async function onFile(file: File | undefined) {
+    if (!file) return
+    if (file.type.startsWith("video")) {
+      addMedia({ clientId: client!.id, kind: "video", phase, label: file.name, tone: media.length % 6 })
+      return
+    }
+    const src = await shrinkImage(file)
+    addMedia({ clientId: client!.id, kind: "image", phase, label: PHASES[phase], tone: media.length % 6, src })
+  }
+
+  return (
+    <>
+      <PageHeader
+        title={client.name}
+        subtitle={client.phone}
+        back={<Back />}
+        action={
+          <Button type="button" onClick={() => setBookOpen(true)}>
+            תור המשך
+          </Button>
+        }
+      />
+      <PageBody>
+        <Tabs defaultValue="profile">
+          <TabsList className="w-full max-w-full justify-start overflow-x-auto">
+            <TabsTrigger value="profile">פרטים</TabsTrigger>
+            <TabsTrigger value="care">טיפולים</TabsTrigger>
+            <TabsTrigger value="health">הצהרות</TabsTrigger>
+            <TabsTrigger value="pay">תשלומים</TabsTrigger>
+            <TabsTrigger value="media">גלריה</TabsTrigger>
+          </TabsList>
+          <TabsContent value="profile" className="space-y-3 pt-3">
+            <ProfileForm key={client.id} clientId={client.id} />
+            {client.notes ? <p className="text-sm text-muted-foreground">{client.notes}</p> : null}
+          </TabsContent>
+          <TabsContent value="care" className="pt-4">
+            <TreatmentTimeline appointments={appointments} treatmentName={(id) => treatmentOf(data, id)?.name ?? "טיפול"} />
+          </TabsContent>
+          <TabsContent value="health" className="space-y-2 pt-3">
+            {declarations.length === 0 ? (
+              <p className="text-sm text-muted-foreground">אין הצהרות חתומות. בטיפולי מיקרופיגמנטציה נדרשת חתימה לפני כל טיפול.</p>
+            ) : null}
+            {declarations.map((item) => (
+              <article key={item.id} className="rounded-xl bg-card p-3 ring-1 ring-foreground/10">
+                <p className="text-sm font-medium">נחתם {formatWhen(item.signedAt)}</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {item.fullName} · תאריך לידה {formatDateOnly(item.birthDate)}
+                </p>
+                <ul className="mt-2 space-y-1 text-xs">
+                  {item.answers.map((answer) => (
+                    <li key={answer.id}>
+                      {answer.question} · {answer.value === "yes" ? "כן" : "לא"}
+                    </li>
+                  ))}
+                </ul>
+                {item.signature ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={item.signature} alt="חתימה" className="mt-3 h-16 rounded-lg border border-border bg-white" />
+                ) : (
+                  <p className="mt-2 text-xs text-muted-foreground">חתימה שמורה בתיק.</p>
+                )}
+              </article>
+            ))}
+          </TabsContent>
+          <TabsContent value="pay" className="space-y-2 pt-3">
+            {appointments.map((appointment) => {
+              const treatment = treatmentOf(data, appointment.treatmentId)
+              return (
+                <article key={appointment.id} className="rounded-xl bg-card p-3 ring-1 ring-foreground/10">
+                  <p className="text-sm font-medium">{treatment?.name}</p>
+                  <p className="text-xs text-muted-foreground">{formatWhen(appointment.start)}</p>
+                  <p className="mt-2 text-sm">
+                    {formatMoney(appointment.price)} · מקדמה {formatMoney(appointment.depositDue)} · יתרה {formatMoney(balanceDue(appointment))}
+                  </p>
+                  <p className="text-xs text-muted-foreground">{paymentLabel(appointment)}</p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <Button type="button" size="sm" variant="outline" onClick={() => markPaid(appointment.id, "deposit", !appointment.depositPaid)}>
+                      {appointment.depositPaid ? "ביטול מקדמה" : "סימון מקדמה"}
+                    </Button>
+                    <Button type="button" size="sm" variant="outline" onClick={() => markPaid(appointment.id, "balance", !appointment.balancePaid)}>
+                      {appointment.balancePaid ? "ביטול יתרה" : "סימון יתרה"}
+                    </Button>
+                    <Button type="button" size="sm" onClick={() => issueInvoice(appointment.id)}>
+                      {appointment.invoiceIssued ? appointment.invoiceNumber : "הפק חשבונית"}
+                    </Button>
+                  </div>
+                </article>
+              )
+            })}
+          </TabsContent>
+          <TabsContent value="media" className="space-y-3 pt-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                className="mt-6"
+                onClick={() => {
+                  setPublishMediaId(media[0]?.id ?? null)
+                  setPublishOpen(true)
+                }}
+                disabled={media.length === 0}
+              >
+                פרסם ברשתות החברתיות
+              </Button>
+              <Field label="שיוך">
+                <select
+                  value={phase}
+                  onChange={(event) => setPhase(event.target.value as MediaItem["phase"])}
+                  className="h-8 rounded-lg border border-input bg-transparent px-2.5 text-sm"
+                >
+                  <option value="before">לפני</option>
+                  <option value="after">אחרי</option>
+                  <option value="other">כללי</option>
+                </select>
+              </Field>
+              <Button type="button" className="mt-6" variant="outline" onClick={() => fileRef.current?.click()}>
+                העלאה
+              </Button>
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/*,video/*"
+                className="hidden"
+                onChange={(event) => {
+                  void onFile(event.target.files?.[0])
+                  event.target.value = ""
+                }}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+              {media.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setPublishMediaId(item.id)
+                    setPublishOpen(true)
+                  }}
+                  className="overflow-hidden rounded-xl text-start ring-1 ring-foreground/10"
+                >
+                  <Tile item={item} />
+                  <span className="block px-2 py-1.5 text-[11px]">
+                    {PHASES[item.phase]} · {item.kind === "video" ? "סרטון" : "תמונה"}
+                  </span>
+                </button>
+              ))}
+            </div>
+            {posts.length > 0 ? (
+              <div className="space-y-2">
+                <h2 className="text-sm font-semibold">פורסם לרשתות</h2>
+                {posts.map((post) => (
+                  <article key={post.id} className="rounded-xl bg-card p-3 text-sm ring-1 ring-foreground/10">
+                    <p>{post.caption}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{post.platforms.join(" · ")}</p>
+                  </article>
+                ))}
+              </div>
+            ) : null}
+          </TabsContent>
+        </Tabs>
+      </PageBody>
+      <BookDialog open={bookOpen} onOpenChange={setBookOpen} preset={{ clientId: client.id }} />
+      <PublishDialog
+        open={publishOpen}
+        media={media}
+        mediaId={publishMediaId}
+        clientId={client.id}
+        tenantId={data.settings.tenantId || "clinic-lin"}
+        clinicName={data.settings.businessName}
+        onClose={() => setPublishOpen(false)}
+        onSelect={setPublishMediaId}
+        publish={publish}
+      />
+    </>
+  )
+}
+
+function ProfileForm({ clientId }: { clientId: string }) {
+  const { data, saveClient } = useApp()
+  const client = data.clients.find((item) => item.id === clientId)!
+  const [name, setName] = useState(client.name)
+  const [phone, setPhone] = useState(client.phone)
+  const [birthDate, setBirthDate] = useState(client.birthDate ?? "")
+  const [notes, setNotes] = useState(client.notes)
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={(event) => {
+        event.preventDefault()
+        saveClient({ ...client, name, phone, birthDate: birthDate || undefined, notes })
+      }}
+    >
+      <Field label="שם מלא">
+        <Input value={name} onChange={(event) => setName(event.target.value)} />
+      </Field>
+      <Field label="טלפון">
+        <Input value={phone} onChange={(event) => setPhone(event.target.value)} dir="ltr" className="text-left" />
+      </Field>
+      <Field label="תאריך לידה" hint="נשמר גם מהצהרת הבריאות, ומשמש להטבת יום הולדת.">
+        <Input type="date" value={birthDate} onChange={(event) => setBirthDate(event.target.value)} />
+      </Field>
+      <Field label="הערות">
+        <Textarea value={notes} onChange={(event) => setNotes(event.target.value)} />
+      </Field>
+      <Button type="submit">שמירה</Button>
+    </form>
+  )
+}
+
+function Tile({ item }: { item: MediaItem }) {
+  if (item.src) {
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={item.src} alt={item.label} className="aspect-[4/5] w-full object-cover" />
+  }
+  return (
+    <div className={cn("flex aspect-[4/5] items-center justify-center text-xs font-medium text-foreground/70", MEDIA_TONES[item.tone % MEDIA_TONES.length])}>
+      {item.kind === "video" ? <Play className="size-6" /> : item.label}
+    </div>
+  )
+}
+
+function PublishDialog({
+  open,
+  media,
+  mediaId,
+  clientId,
+  tenantId,
+  clinicName,
+  onClose,
+  onSelect,
+  publish,
+}: {
+  open: boolean
+  media: MediaItem[]
+  mediaId: string | null
+  clientId: string
+  tenantId: string
+  clinicName: string
+  onClose: () => void
+  onSelect: (id: string) => void
+  publish: (input: { clientId: string; mediaId: string; caption: string; platforms: SocialPlatform[] }) => boolean
+}) {
+  const selected = media.find((item) => item.id === mediaId) ?? null
+  const video = selected?.kind === "video"
+  const [caption, setCaption] = useState("")
+  const [platforms, setPlatforms] = useState<SocialPlatform[]>(["instagram"])
+  const [sending, setSending] = useState(false)
+  function toggle(platform: SocialPlatform, checked: boolean) {
+    if (platform === "tiktok" && !video) return
+    setPlatforms((current) => (checked ? [...new Set([...current, platform])] : current.filter((item) => item !== platform)))
+  }
+  function choose(item: MediaItem) {
+    onSelect(item.id)
+    if (item.kind !== "video") setPlatforms((current) => current.filter((platform) => platform !== "tiktok"))
+  }
+  async function connectedPlatforms() {
+    const query = new URLSearchParams({ tenantId, name: clinicName })
+    const response = await fetch(`/api/social/accounts?${query}`)
+    const body = (await response.json()) as { accounts?: { platform: SocialPlatform; connected: boolean }[] }
+    return (body.accounts || []).filter((item) => item.connected).map((item) => item.platform)
+  }
+  async function send(nextPlatforms: SocialPlatform[]) {
+    if (!selected) return
+    const chosen = selected.kind === "video" ? nextPlatforms : nextPlatforms.filter((item) => item !== "tiktok")
+    if (chosen.length === 0) {
+      toast.error("בחרי לפחות רשת אחת.")
+      return
+    }
+    setSending(true)
+    try {
+      const response = await fetch("/api/social/publish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tenantId,
+          caption,
+          mediaUrl: selected.src || "",
+          mediaKind: selected.kind,
+          platforms: chosen,
+        }),
+      })
+      const body = (await response.json()) as { error?: string }
+      if (!response.ok) {
+        toast.error(body.error || "הפרסום נכשל")
+        return
+      }
+      const ok = publish({ clientId, mediaId: selected.id, caption, platforms: chosen })
+      if (ok) {
+        setCaption("")
+        onClose()
+      }
+    } finally {
+      setSending(false)
+    }
+  }
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose()
+      }}
+    >
+      <DialogContent className="max-h-[85dvh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>פרסום ברשתות החברתיות</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-3">
+          <Field label="בחירת מדיה">
+            <div className="grid grid-cols-3 gap-2">
+              {media.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => choose(item)}
+                  className={cn("overflow-hidden rounded-lg text-start ring-1", item.id === selected?.id ? "ring-primary" : "ring-foreground/10")}
+                >
+                  <Tile item={item} />
+                </button>
+              ))}
+            </div>
+          </Field>
+          {selected ? <Tile item={selected} /> : <p className="text-sm text-muted-foreground">אין מדיה בגלריה.</p>}
+          <Field label="מלל הפוסט">
+            <Textarea value={caption} onChange={(event) => setCaption(event.target.value)} placeholder="הטקסט שעולה לרשתות" />
+          </Field>
+          <div className="space-y-2">
+            <PlatformRow label="העלה לאינסטגרם" checked={platforms.includes("instagram")} onChange={(checked) => toggle("instagram", checked)} />
+            <PlatformRow label="העלה לפייסבוק" checked={platforms.includes("facebook")} onChange={(checked) => toggle("facebook", checked)} />
+            <PlatformRow
+              label="העלה לטיקטוק"
+              checked={video && platforms.includes("tiktok")}
+              disabled={!video}
+              onChange={(checked) => toggle("tiktok", checked)}
+              hint={video ? "סרטון יכול לעלות לטיקטוק." : "העלאה לטיקטוק זמינה עבור סרטונים בלבד"}
+            />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={sending || !selected}
+            onClick={() => {
+              void connectedPlatforms().then((connected) => {
+                const next = connected.length ? connected : (["instagram", "facebook", "tiktok"] as SocialPlatform[])
+                void send(next)
+              })
+            }}
+          >
+            פרסום לכל המחוברות
+          </Button>
+          <Button type="button" disabled={sending || !selected} onClick={() => void send(platforms)}>
+            פרסום
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function PlatformRow({
+  label,
+  checked,
+  onChange,
+  hint,
+  disabled,
+}: {
+  label: string
+  checked: boolean
+  onChange: (checked: boolean) => void
+  hint?: string
+  disabled?: boolean
+}) {
+  return (
+    <label className={cn("flex items-start gap-2 text-sm", disabled && "opacity-60")}>
+      <Checkbox checked={checked} disabled={disabled} onCheckedChange={(value) => onChange(value === true)} className="mt-0.5" />
+      <span>
+        {label}
+        {hint ? <span className="mt-0.5 block text-xs text-muted-foreground">{hint}</span> : null}
+      </span>
+    </label>
+  )
+}
+
+function TreatmentTimeline({
+  appointments,
+  treatmentName,
+}: {
+  appointments: Appointment[]
+  treatmentName: (id: string) => string
+}) {
+  const future = appointments.filter((item) => dayDiff(item.start) < 0).sort((a, b) => b.start.localeCompare(a.start))
+  const history = appointments.filter((item) => dayDiff(item.start) >= 0).sort((a, b) => b.start.localeCompare(a.start))
+
+  return (
+    <div>
+      <p className="mb-4 text-sm font-medium">{appointments.length} תורים</p>
+      {appointments.length === 0 ? <p className="text-sm text-muted-foreground">עדיין אין טיפולים.</p> : null}
+      {appointments.length > 0 ? (
+        <div className="relative">
+          <div className="absolute start-[5px] top-2 bottom-3 w-px bg-border" />
+          <div>
+            {future.map((appointment) => (
+              <VisitRow key={appointment.id} appointment={appointment} name={treatmentName(appointment.treatmentId)} />
+            ))}
+            <div className="flex items-center gap-3 py-1">
+              <span className="relative z-10 size-2.5 shrink-0 rounded-full bg-primary" />
+              <span className="text-sm font-semibold">היום</span>
+            </div>
+            <div className="pt-3">
+              {history.map((appointment) => (
+                <VisitRow key={appointment.id} appointment={appointment} name={treatmentName(appointment.treatmentId)} />
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function VisitRow({ appointment, name }: { appointment: Appointment; name: string }) {
+  const when = new Date(appointment.start)
+  const stamp = numericDate(when)
+  return (
+    <div className="pb-4">
+      <div className="flex items-center gap-3">
+        <span className="relative z-10 size-2.5 shrink-0 rounded-full border-2 border-primary/40 bg-background" />
+        <span className="text-sm font-semibold">{relativeDay(dayDiff(appointment.start))}</span>
+        <span className="text-xs text-muted-foreground">{stamp}</span>
+      </div>
+      <article className="ms-6 mt-2 rounded-2xl border border-border bg-card px-4 py-3">
+        <div className="flex items-start justify-between gap-3">
+          <p className="text-sm font-semibold">{name}</p>
+          {appointment.status === "completed" ? (
+            <span className="inline-flex h-6 shrink-0 items-center rounded-full bg-success/15 px-2.5 text-xs font-medium text-success">
+              התקיים
+            </span>
+          ) : (
+            <StatusBadge status={appointment.status} />
+          )}
+        </div>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {DAY_NAMES[when.getDay()]} · {stamp} · {formatTime(appointment.start)}
+        </p>
+      </article>
+    </div>
+  )
+}
+
+function dayDiff(iso: string) {
+  const day = startOfDay(new Date(iso)).getTime()
+  const today = startOfDay(new Date()).getTime()
+  return Math.round((today - day) / 86_400_000)
+}
+
+function relativeDay(days: number) {
+  if (days === 0) return "היום"
+  if (days === 1) return "אתמול"
+  if (days === -1) return "מחר"
+  if (days > 1) return `לפני ${days} ימים`
+  return `בעוד ${Math.abs(days)} ימים`
+}
+
+function numericDate(date: Date) {
+  const day = String(date.getDate()).padStart(2, "0")
+  const month = String(date.getMonth() + 1).padStart(2, "0")
+  return `${day}/${month}/${date.getFullYear()}`
+}
+
+function Back() {
+  return (
+    <Link href="/clients" className="flex size-8 items-center justify-center rounded-lg text-foreground hover:bg-muted" aria-label="חזרה">
+      <ArrowRight className="size-5" />
+    </Link>
+  )
+}
+
+async function shrinkImage(file: File) {
+  const bitmap = await createImageBitmap(file)
+  const scale = Math.min(1, 900 / Math.max(bitmap.width, bitmap.height))
+  const canvas = document.createElement("canvas")
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+  const context = canvas.getContext("2d")
+  if (!context) return ""
+  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+  return canvas.toDataURL("image/jpeg", 0.72)
+}

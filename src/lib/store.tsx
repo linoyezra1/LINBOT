@@ -1,0 +1,423 @@
+"use client"
+
+import { createContext, useContext, useEffect, useMemo, useState } from "react"
+import { toast } from "sonner"
+import {
+  bookAppointment,
+  cancelAppointment,
+  deliverBirthday,
+  deliverClientReminder,
+  deliverRetention,
+  deliverStaffReminder,
+  markNoShow,
+  pressClientButton,
+  resolveReview,
+  sendClientText,
+} from "@/lib/flow"
+import { createSeed } from "@/lib/seed"
+import type { ReminderKind } from "@/lib/rules"
+import type {
+  AppData,
+  BookInput,
+  Client,
+  MediaItem,
+  Member,
+  ProtocolContent,
+  Settings,
+  SocialPlatform,
+  Staff,
+  Treatment,
+} from "@/lib/types"
+import { uid } from "@/lib/format"
+
+const KEY = "linbot-clinic-v1"
+
+function numberOr(value: number | undefined, fallback: number | undefined, hard: number) {
+  if (typeof value === "number" && !Number.isNaN(value)) return value
+  if (typeof fallback === "number" && !Number.isNaN(fallback)) return fallback
+  return hard
+}
+
+function withTreatmentPolicy(data: AppData): AppData {
+  const legacy = data.settings as Settings & {
+    depositAmount?: number
+    noShowFee?: number
+    cancellationWindowHours?: number
+    depositOnlyHours?: number
+    returningWithinMonths?: number
+    newClientAfterMonths?: number
+  }
+  return {
+    ...data,
+    treatments: data.treatments.map((item) => ({
+      ...item,
+      depositAmount: numberOr(item.depositAmount, legacy.depositAmount, 150),
+      noShowFee: numberOr(item.noShowFee, legacy.noShowFee, 350),
+      cancellationWindowHours: numberOr(item.cancellationWindowHours, legacy.cancellationWindowHours, 72),
+      depositOnlyHours: numberOr(item.depositOnlyHours, legacy.depositOnlyHours, 3),
+      returningWithinMonths: numberOr(item.returningWithinMonths, legacy.returningWithinMonths, 12),
+      newClientAfterMonths: numberOr(item.newClientAfterMonths, legacy.newClientAfterMonths, 14),
+    })),
+  }
+}
+
+type Store = {
+  data: AppData
+  setActiveClient: (clientId: string) => void
+  saveSettings: (settings: Settings) => void
+  saveProtocols: (protocols: ProtocolContent) => void
+  saveTreatment: (treatment: Treatment) => void
+  deleteTreatment: (id: string) => void
+  saveClient: (client: Client, quiet?: boolean) => void
+  saveStaff: (person: Staff) => void
+  deleteStaff: (id: string) => void
+  saveMember: (member: Member) => void
+  deleteMember: (id: string) => void
+  book: (input: BookInput, newClient?: Client) => boolean
+  cancel: (appointmentId: string) => void
+  markMissed: (appointmentId: string) => void
+  markPaid: (appointmentId: string, kind: "deposit" | "balance", paid?: boolean) => void
+  issueInvoice: (appointmentId: string) => void
+  complete: (appointmentId: string) => void
+  addMedia: (item: Omit<MediaItem, "id">) => void
+  publish: (input: { clientId: string; mediaId: string; caption: string; platforms: SocialPlatform[] }) => boolean
+  signDeclaration: (input: {
+    clientId: string
+    appointmentId?: string
+    fullName: string
+    phone: string
+    birthDate: string
+    answers: { id: string; question: string; value: "yes" | "no" }[]
+    notes: string
+    signature: string
+  }) => void
+  sendText: (clientId: string, text: string) => void
+  press: (clientId: string, buttonId: string) => void
+  review: (reviewId: string, approved: boolean) => void
+  sendReminder: (appointmentId: string, kind: ReminderKind) => void
+  sendStaffReminder: (appointmentId: string, kind: "day" | "soon") => void
+  sendBirthday: (clientId: string) => void
+  sendRetention: (id: string, clientId: string, text: string) => void
+  resetDemo: () => void
+}
+
+const Ctx = createContext<Store | null>(null)
+
+export function useApp() {
+  const value = useContext(Ctx)
+  if (!value) throw new Error("המערכת לא נטענה")
+  return value
+}
+
+export function StoreProvider({ children }: { children: React.ReactNode }) {
+  const [data, setData] = useState<AppData | null>(null)
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(KEY)
+      if (!raw) {
+        setData(createSeed())
+        return
+      }
+      const parsed = JSON.parse(raw) as AppData
+      if (parsed.version !== 4 || !parsed.settings || !parsed.appointments || !parsed.members) {
+        setData(createSeed())
+        return
+      }
+      if (!parsed.settings.tenantId) parsed.settings.tenantId = "clinic-lin"
+      setData(withTreatmentPolicy(parsed))
+    } catch {
+      setData(createSeed())
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!data) return
+    try {
+      localStorage.setItem(KEY, JSON.stringify(data))
+    } catch {
+      toast.error("לא הצלחתי לשמור את הנתונים בדפדפן. כדאי להקטין תמונות בגלריה.")
+    }
+  }, [data])
+
+  const api = useMemo<Store | null>(() => {
+    if (!data) return null
+    return {
+      data,
+      setActiveClient: (clientId) => setData((prev) => (prev ? { ...prev, activeThreadClientId: clientId } : prev)),
+      saveSettings: (settings) => {
+        setData((prev) => (prev ? { ...prev, settings } : prev))
+        toast.success("ההגדרות נשמרו")
+      },
+      saveProtocols: (protocols) => {
+        setData((prev) => (prev ? { ...prev, protocols } : prev))
+        toast.success("הפרוטוקולים נשמרו")
+      },
+      saveTreatment: (treatment) => {
+        setData((prev) => {
+          if (!prev) return prev
+          const exists = prev.treatments.some((item) => item.id === treatment.id)
+          return {
+            ...prev,
+            treatments: exists
+              ? prev.treatments.map((item) => (item.id === treatment.id ? treatment : item))
+              : [...prev.treatments, treatment],
+          }
+        })
+        toast.success("הטיפול נשמר")
+      },
+      deleteTreatment: (id) => {
+        const used = data.appointments.some((item) => item.treatmentId === id)
+        if (used) {
+          toast.error("אי אפשר למחוק טיפול שכבר יש לו תורים. אפשר להפוך אותו ללא פעיל.")
+          return
+        }
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                treatments: prev.treatments.filter((item) => item.id !== id),
+                staff: prev.staff.map((person) => ({
+                  ...person,
+                  treatmentIds: person.treatmentIds.filter((item) => item !== id),
+                })),
+              }
+            : prev,
+        )
+      },
+      saveClient: (client, quiet) => {
+        setData((prev) => {
+          if (!prev) return prev
+          const exists = prev.clients.some((item) => item.id === client.id)
+          return {
+            ...prev,
+            clients: exists ? prev.clients.map((item) => (item.id === client.id ? client : item)) : [...prev.clients, client],
+          }
+        })
+        if (!quiet) toast.success("תיק הלקוחה נשמר")
+      },
+      saveStaff: (person) => {
+        setData((prev) => {
+          if (!prev) return prev
+          const exists = prev.staff.some((item) => item.id === person.id)
+          return {
+            ...prev,
+            staff: exists ? prev.staff.map((item) => (item.id === person.id ? person : item)) : [...prev.staff, person],
+          }
+        })
+        toast.success("היומן נשמר")
+      },
+      deleteStaff: (id) => {
+        const used = data.appointments.some((item) => item.staffId === id && item.status !== "cancelled")
+        if (used || data.staff.length <= 1) {
+          toast.error("היומן הזה עדיין משויך לתורים, או שהוא היומן האחרון.")
+          return
+        }
+        setData((prev) => (prev ? { ...prev, staff: prev.staff.filter((item) => item.id !== id) } : prev))
+      },
+      saveMember: (member) => {
+        setData((prev) => {
+          if (!prev) return prev
+          const exists = prev.members.some((item) => item.id === member.id)
+          return {
+            ...prev,
+            members: exists ? prev.members.map((item) => (item.id === member.id ? member : item)) : [...prev.members, member],
+          }
+        })
+        toast.success("איש הצוות נשמר")
+      },
+      deleteMember: (id) => {
+        if (data.staff.some((item) => item.memberId === id)) {
+          toast.error("צריך קודם להסיר את היומנים של הקוסמטיקאית.")
+          return
+        }
+        setData((prev) => (prev ? { ...prev, members: prev.members.filter((item) => item.id !== id) } : prev))
+      },
+      book: (input, newClient) => {
+        let ok = false
+        let message = ""
+        setData((prev) => {
+          if (!prev) return prev
+          const base = newClient ? { ...prev, clients: [...prev.clients, newClient] } : prev
+          const result = bookAppointment(base, input)
+          ok = result.ok
+          if (!result.ok) message = result.message
+          return result.ok ? result.data : prev
+        })
+        const micro = data.treatments.find((item) => item.id === input.treatmentId)?.protocol === "micropigmentation"
+        if (ok) {
+          toast.success(
+            micro
+              ? "נשלח פרוטוקול האיסורים. התור נקבע רק אחרי שהמטופלת מאשרת"
+              : "התור נשמר ביומן",
+          )
+        }
+        else toast.error(message || "לא הצלחתי לשריין את התור")
+        return ok
+      },
+      cancel: (appointmentId) => {
+        setData((prev) => (prev ? cancelAppointment(prev, appointmentId) : prev))
+        toast.success("התור בוטל")
+      },
+      markMissed: (appointmentId) => {
+        setData((prev) => (prev ? markNoShow(prev, appointmentId) : prev))
+        toast.success("סומנה אי הגעה")
+      },
+      markPaid: (appointmentId, kind, paid = true) => {
+        setData((prev) => {
+          if (!prev) return prev
+          return {
+            ...prev,
+            appointments: prev.appointments.map((item) => {
+              if (item.id !== appointmentId) return item
+              if (kind === "deposit") return { ...item, depositPaid: paid }
+              return { ...item, balancePaid: paid }
+            }),
+          }
+        })
+        toast.success(paid ? "התשלום סומן. חשבונית לא הופקה אוטומטית." : "סימון התשלום הוסר")
+      },
+      issueInvoice: (appointmentId) => {
+        const appointment = data.appointments.find((item) => item.id === appointmentId)
+        if (!appointment) return
+        if (!appointment.depositPaid && !appointment.balancePaid) {
+          toast.error("אפשר להפיק חשבונית רק אחרי שסומן תשלום.")
+          return
+        }
+        if (appointment.invoiceIssued) {
+          toast.error("כבר הופקה חשבונית לתור הזה.")
+          return
+        }
+        const number = `INV-${1040 + data.appointments.filter((item) => item.invoiceIssued).length + 1}`
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                appointments: prev.appointments.map((item) =>
+                  item.id === appointmentId ? { ...item, invoiceIssued: true, invoiceNumber: number } : item,
+                ),
+              }
+            : prev,
+        )
+        toast.success(`הופקה חשבונית ${number}`)
+      },
+      complete: (appointmentId) => {
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                appointments: prev.appointments.map((item) =>
+                  item.id === appointmentId ? { ...item, status: "completed" } : item,
+                ),
+              }
+            : prev,
+        )
+        toast.success("הטיפול סומן כהושלם")
+      },
+      addMedia: (item) => {
+        setData((prev) => (prev ? { ...prev, media: [{ ...item, id: uid("md") }, ...prev.media] } : prev))
+        toast.success("הקובץ נוסף לתיק")
+      },
+      publish: (input) => {
+        const media = data.media.find((item) => item.id === input.mediaId)
+        if (!media) return false
+        if (!input.caption.trim()) {
+          toast.error("צריך מלל לפוסט לפני הפרסום.")
+          return false
+        }
+        if (input.platforms.length === 0) {
+          toast.error("בחרי לפחות רשת אחת.")
+          return false
+        }
+        if (input.platforms.includes("tiktok") && media.kind !== "video") {
+          toast.error("לטיקטוק אפשר להעלות סרטונים בלבד. תמונה יכולה להתפרסם באינסטגרם ובפייסבוק.")
+          return false
+        }
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                posts: [
+                  {
+                    id: uid("post"),
+                    clientId: input.clientId,
+                    mediaId: input.mediaId,
+                    caption: input.caption.trim(),
+                    platforms: input.platforms,
+                    createdAt: new Date().toISOString(),
+                  },
+                  ...prev.posts,
+                ],
+              }
+            : prev,
+        )
+        toast.success("הפוסט נשלח לפרסום")
+        return true
+      },
+      signDeclaration: (input) => {
+        if (!input.signature) {
+          toast.error("חסרה חתימה על המסך.")
+          return
+        }
+        setData((prev) => {
+          if (!prev) return prev
+          return {
+            ...prev,
+            declarations: [
+              {
+                id: uid("dec"),
+                clientId: input.clientId,
+                appointmentId: input.appointmentId,
+                fullName: input.fullName,
+                phone: input.phone,
+                birthDate: input.birthDate,
+                answers: input.answers,
+                notes: input.notes,
+                signature: input.signature,
+                signedAt: new Date().toISOString(),
+              },
+              ...prev.declarations,
+            ],
+            clients: prev.clients.map((client) =>
+              client.id === input.clientId
+                ? { ...client, birthDate: input.birthDate, name: input.fullName || client.name, phone: input.phone || client.phone }
+                : client,
+            ),
+          }
+        })
+        toast.success("ההצהרה נחתמה ונשמרה בתיק")
+      },
+      sendText: (clientId, text) => setData((prev) => (prev ? sendClientText(prev, clientId, text) : prev)),
+      press: (clientId, buttonId) => setData((prev) => (prev ? pressClientButton(prev, clientId, buttonId) : prev)),
+      review: (reviewId, approved) => {
+        setData((prev) => (prev ? resolveReview(prev, reviewId, approved) : prev))
+        toast.success(approved ? "הגבה אושרה והלקוחה קיבלה הודעה" : "הגבה נדחתה והלקוחה עודכנה")
+      },
+      sendReminder: (appointmentId, kind) => {
+        setData((prev) => (prev ? deliverClientReminder(prev, appointmentId, kind) : prev))
+        toast.success("התזכורת נשלחה לשיחת הלקוחה")
+      },
+      sendStaffReminder: (appointmentId, kind) => {
+        setData((prev) => (prev ? deliverStaffReminder(prev, appointmentId, kind) : prev))
+        toast.success("התזכורת נשלחה למנהלת")
+      },
+      sendBirthday: (clientId) => {
+        setData((prev) => (prev ? deliverBirthday(prev, clientId) : prev))
+        toast.success("הטבת יום ההולדת נשלחה")
+      },
+      sendRetention: (id, clientId, text) => {
+        setData((prev) => (prev ? deliverRetention(prev, id, clientId, text) : prev))
+        toast.success("תזכורת השימור נשלחה")
+      },
+      resetDemo: () => {
+        const fresh = createSeed()
+        localStorage.removeItem(KEY)
+        setData(fresh)
+        toast.success("נתוני ההדגמה אופסו")
+      },
+    }
+  }, [data])
+
+  if (!data || !api) return <div className="min-h-dvh bg-background" />
+  return <Ctx.Provider value={api}>{children}</Ctx.Provider>
+}
