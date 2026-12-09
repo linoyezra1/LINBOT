@@ -14,7 +14,7 @@ import { useApp } from "@/lib/store"
 import type { Member, Settings, Staff } from "@/lib/types"
 
 export function SettingsView() {
-  const { data, saveSettings, saveStaff, deleteStaff, saveMember, deleteMember, resetDemo } = useApp()
+  const { data, saveSettings, saveStaff, deleteStaff, saveMember, deleteMember, resetDemo, updateMedia, addMedia } = useApp()
   const [settings, setSettings] = useState<Settings>(data.settings)
   const patch = (partial: Partial<Settings>) => setSettings((current) => ({ ...current, ...partial }))
 
@@ -43,6 +43,64 @@ export function SettingsView() {
           <Field label="שם העסק">
             <Input value={settings.businessName} onChange={(event) => patch({ businessName: event.target.value })} />
           </Field>
+          <Field label="קישור לתיק עבודות" hint="אינסטגרם או גלריה. נשלח יחד עם התמונות שסומנו.">
+            <Input value={settings.portfolioUrl} onChange={(event) => patch({ portfolioUrl: event.target.value })} dir="ltr" className="text-left" placeholder="https://" />
+          </Field>
+        </Card>
+
+        <Card title="תיק עבודות לוואטסאפ">
+          <p className="text-xs text-muted-foreground">כל תמונה מסומנת נשלחת ללקוחה עם הכותרת שכותבים כאן, למשל מיקרובליידינג אחרי או הרמת ריסים.</p>
+          <Field label="הוספת תמונה">
+            <Input
+              type="file"
+              accept="image/*"
+              onChange={(event) => {
+                const file = event.target.files?.[0]
+                event.target.value = ""
+                if (!file) return
+                const reader = new FileReader()
+                reader.onload = () => {
+                  const title = file.name.replace(/\.[^.]+$/, "")
+                  addMedia({
+                    clientId: "",
+                    kind: "image",
+                    phase: "other",
+                    label: title,
+                    tone: data.media.length % 6,
+                    src: String(reader.result || ""),
+                    inPortfolio: true,
+                    portfolioTitle: title,
+                  })
+                }
+                reader.readAsDataURL(file)
+              }}
+            />
+          </Field>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {data.media.filter((item) => item.kind === "image").map((item) => (
+              <div key={item.id} className="space-y-2 rounded-lg border border-border p-3">
+                {item.src ? (
+                  <img src={item.src} alt={item.portfolioTitle || item.label} className="h-28 w-full rounded-md object-cover" />
+                ) : (
+                  <div className="flex h-28 items-center justify-center rounded-md bg-muted text-xs text-muted-foreground">בלי קובץ תמונה</div>
+                )}
+                <label className="flex items-center gap-2 text-sm">
+                  <Checkbox
+                    checked={item.inPortfolio}
+                    onCheckedChange={(checked) => updateMedia(item.id, { inPortfolio: checked === true })}
+                  />
+                  בתיק העבודות
+                </label>
+                <Field label="כותרת שתישלח עם התמונה">
+                  <Input
+                    value={item.portfolioTitle}
+                    onChange={(event) => updateMedia(item.id, { portfolioTitle: event.target.value })}
+                    placeholder="מיקרובליידינג אחרי"
+                  />
+                </Field>
+              </div>
+            ))}
+          </div>
         </Card>
 
         <Card title="תזכורות, יחסית למועד התור">

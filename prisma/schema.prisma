@@ -39,16 +39,24 @@ model SocialWebhookEvent {
 }
 
 model ClinicProfile {
-  tenantId    String             @id
-  name        String
-  address     String             @default("")
-  hoursJson   String             @default("[]")
-  createdAt   DateTime           @default(now())
-  updatedAt   DateTime           @updatedAt
-  treatments  ClinicTreatment[]
-  clients     ClinicClient[]
+  tenantId     String              @id
+  name         String
+  managerName  String              @default("")
+  managerPhone String              @default("")
+  whatsappKey  String              @default("")
+  address      String              @default("")
+  portfolioUrl String              @default("")
+  portfolio    ClinicPortfolioImage[]
+  hoursJson    String              @default("[]")
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+  treatments   ClinicTreatment[]
+  clients      ClinicClient[]
   appointments ClinicAppointment[]
-  notices     ClinicNotice[]
+  notices      ClinicNotice[]
+  inquiries    ClinicInquiry[]
+
+  @@index([whatsappKey])
 }
 
 model ClinicTreatment {
@@ -61,6 +69,8 @@ model ClinicTreatment {
   requiresHealthDeclaration Boolean       @default(false)
   cancellationWindowHours   Int           @default(24)
   cancellationFeeText       String        @default("")
+  price                     Int           @default(0)
+  active                    Boolean       @default(true)
   createdAt                 DateTime      @default(now())
   updatedAt                 DateTime      @updatedAt
   appointments              ClinicAppointment[]
@@ -78,6 +88,7 @@ model ClinicClient {
   botStep             String        @default("idle")
   pendingDate         String        @default("")
   activeAppointmentId String        @default("")
+  selectedTreatmentId String        @default("")
   createdAt           DateTime      @default(now())
   updatedAt           DateTime      @updatedAt
   appointments        ClinicAppointment[]
@@ -113,6 +124,32 @@ model AppointmentReminder {
   sentAt        DateTime          @default(now())
 
   @@unique([appointmentId, kind])
+}
+
+model ClinicPortfolioImage {
+  id          String        @id
+  tenantId    String
+  clinic      ClinicProfile @relation(fields: [tenantId], references: [tenantId], onDelete: Cascade)
+  title       String
+  imageUrl    String        @default("")
+  contentType String        @default("image/jpeg")
+  dataBase64  String        @default("")
+  sort        Int           @default(0)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@index([tenantId, sort])
+}
+
+model ClinicInquiry {
+  id        String        @id @default(cuid())
+  tenantId  String
+  clinic    ClinicProfile @relation(fields: [tenantId], references: [tenantId], onDelete: Cascade)
+  clientId  String
+  body      String
+  createdAt DateTime      @default(now())
+
+  @@index([tenantId, createdAt])
 }
 
 model ClinicNotice {

@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma"
 import { cancellationFeeTextOf } from "@/lib/treatment-policy"
 import { phoneKey } from "@/lib/whatsapp/phone"
 import { formatDateIL, formatTimeIL, hoursUntil, jerusalemParts, jerusalemWeekday, zonedDate } from "@/lib/whatsapp/time"
-import { publicOrigin, sendContentTemplate } from "@/lib/whatsapp/content"
+import { BOOKED_CONTENT_SID, publicOrigin, sendContentAttempts, sendContentTemplate } from "@/lib/whatsapp/content"
 
 const ACTIVE = ["RESERVED", "CONFIRMED"]
 
@@ -23,6 +23,8 @@ export type AppointmentSync = {
     requiresHealthDeclaration: boolean
     cancellationWindowHours: number
     cancellationFeeText?: string
+    price?: number
+    active?: boolean
   }
   appointment: { id: string; start: string; durationMin: number; status: string }
 }
@@ -75,6 +77,8 @@ export async function saveSyncedAppointment(input: AppointmentSync) {
       requiresHealthDeclaration: input.treatment.requiresHealthDeclaration,
       cancellationWindowHours: input.treatment.cancellationWindowHours || 24,
       cancellationFeeText: cancellationFeeTextOf(input.treatment),
+      price: input.treatment.price ?? 0,
+      active: input.treatment.active !== false,
     },
     update: {
       name: input.treatment.name,
@@ -83,6 +87,8 @@ export async function saveSyncedAppointment(input: AppointmentSync) {
       requiresHealthDeclaration: input.treatment.requiresHealthDeclaration,
       cancellationWindowHours: input.treatment.cancellationWindowHours || 24,
       cancellationFeeText: cancellationFeeTextOf(input.treatment),
+      price: input.treatment.price ?? 0,
+      active: input.treatment.active !== false,
     },
   })
   await prisma.clinicClient.upsert({
@@ -131,21 +137,21 @@ export async function saveSyncedAppointment(input: AppointmentSync) {
 export async function sendBookedTemplate(appointment: AppointmentRow) {
   const claimed = await claimReminder(appointment.id, "booked")
   if (!claimed) return false
-  const sent = await sendContentTemplate({
+  const body = {
+    "1": appointment.client.name,
+    "2": appointment.treatment.name,
+    "3": formatDateIL(appointment.start),
+    "4": formatTimeIL(appointment.start),
+    "5": String(appointment.treatment.cancellationWindowHours || 24),
+    "6": appointment.clinic.name,
+  }
+  const sent = await sendContentAttempts({
     to: appointment.client.phone,
-    contentSid: process.env.TWILIO_CONTENT_APPOINTMENT_BOOKED || "",
-    variables: {
-      "1": appointment.client.name,
-      "2": appointment.treatment.name,
-      "3": formatDateIL(appointment.start),
-      "4": formatTimeIL(appointment.start),
-      "5": String(appointment.treatment.cancellationWindowHours || 24),
-      "6": appointment.clinic.name,
-      "7": appointment.id,
-    },
+    contentSid: BOOKED_CONTENT_SID,
+    attempts: [{ ...body, "7": appointment.id }, body],
   })
-  if (!sent) await releaseReminder(appointment.id, "booked")
-  return sent
+  if (!sent.ok) await releaseReminder(appointment.id, "booked")
+  return sent.ok
 }
 
 async function claimReminder(appointmentId: string, kind: string) {
@@ -234,10 +240,21 @@ export async function markRescheduling(id: string) {
   })
 }
 
-export async function setConversation(clientId: string, botStep: string, pendingDate = "", activeAppointmentId = "") {
+export async function setConversation(
+  clientId: string,
+  botStep: string,
+  pendingDate = "",
+  activeAppointmentId = "",
+  selectedTreatmentId?: string,
+) {
   return prisma.clinicClient.update({
     where: { id: clientId },
-    data: { botStep, pendingDate, ...(activeAppointmentId ? { activeAppointmentId } : {}) },
+    data: {
+      botStep,
+      pendingDate,
+      activeAppointmentId,
+      ...(selectedTreatmentId !== undefined ? { selectedTreatmentId } : {}),
+    },
   })
 }
 
@@ -275,7 +292,7 @@ export async function bookReplacement(input: {
   })
   await prisma.clinicClient.update({
     where: { id: input.source.clientId },
-    data: { botStep: "idle", pendingDate: "", activeAppointmentId: created.id },
+    data: { botStep: "idle", pendingDate: "", activeAppointmentId: created.id, selectedTreatmentId: "" },
   })
   await sendBookedTemplate(created)
   return { ok: true as const, appointment: created }
@@ -363,7 +380,7 @@ async function sendReminder(
   const claimed = await claimReminder(appointment.id, kind)
   if (!claimed) return
   const sent = await sendContentTemplate(message)
-  if (!sent) await releaseReminder(appointment.id, kind)
+  if (!sent.ok) await releaseReminder(appointment.id, kind)
 }
 
 export async function clinicFeed(tenantId: string) {
@@ -400,6 +417,247 @@ export async function clinicFeed(tenantId: string) {
       createdAt: item.createdAt.toISOString(),
     })),
   }
+}
+
+export async function clinicForDestination(to: string) {
+  const key = phoneKey(to)
+  const managerName = process.env.CLINIC_MANAGER_NAME || "אורטל"
+  const managerPhone = process.env.CLINIC_MANAGER_WHATSAPP || ""
+  const name = process.env.CLINIC_NAME || "סטודיו לין"
+  if (key) {
+    const match = await prisma.clinicProfile.findFirst({ where: { whatsappKey: key } })
+    if (match) return match
+  }
+  const existing = await prisma.clinicProfile.findFirst({ orderBy: { createdAt: "asc" } })
+  if (existing) {
+    if ((key && !existing.whatsappKey) || !existing.managerName) {
+      return prisma.clinicProfile.update({
+        where: { tenantId: existing.tenantId },
+        data: {
+          ...(key && !existing.whatsappKey ? { whatsappKey: key } : {}),
+          managerName: existing.managerName || managerName,
+          managerPhone: existing.managerPhone || managerPhone,
+        },
+      })
+    }
+    return existing
+  }
+  return prisma.clinicProfile.create({
+    data: {
+      tenantId: "clinic-lin",
+      name,
+      managerName,
+      managerPhone,
+      whatsappKey: key,
+      address: process.env.CLINIC_ADDRESS || "",
+    },
+  })
+}
+
+export async function ensureClient(from: string, tenantId: string) {
+  const key = phoneKey(from)
+  const found = key
+    ? await prisma.clinicClient.findFirst({ where: { tenantId, phoneKey: key }, include: { clinic: true } })
+    : null
+  if (found) return found
+  return prisma.clinicClient.create({
+    data: {
+      id: `c-${crypto.randomUUID().slice(0, 8)}`,
+      tenantId,
+      name: "יקרה",
+      phone: from,
+      phoneKey: key,
+    },
+    include: { clinic: true },
+  })
+}
+
+export async function activeTreatments(tenantId: string) {
+  return prisma.clinicTreatment.findMany({
+    where: { tenantId, active: true },
+    orderBy: { name: "asc" },
+  })
+}
+
+export async function futureAppointments(clientId: string) {
+  return prisma.clinicAppointment.findMany({
+    where: {
+      clientId,
+      start: { gt: new Date() },
+      status: { notIn: ["CANCELLED", "COMPLETED", "NO_SHOW"] },
+    },
+    orderBy: { start: "asc" },
+    include: appointmentInclude,
+  })
+}
+
+export async function saveTreatmentCatalog(input: {
+  tenantId: string
+  studioName: string
+  hours?: ClinicHours[]
+  treatments: AppointmentSync["treatment"][]
+}) {
+  const tenantId = input.tenantId || "clinic-lin"
+  await prisma.clinicProfile.upsert({
+    where: { tenantId },
+    create: {
+      tenantId,
+      name: input.studioName || tenantId,
+      managerName: process.env.CLINIC_MANAGER_NAME || "אורטל",
+      address: process.env.CLINIC_ADDRESS || "",
+      hoursJson: JSON.stringify(input.hours || []),
+    },
+    update: {
+      name: input.studioName || tenantId,
+      ...(input.hours ? { hoursJson: JSON.stringify(input.hours) } : {}),
+    },
+  })
+  for (const treatment of input.treatments) {
+    await prisma.clinicTreatment.upsert({
+      where: { id: treatment.id },
+      create: {
+        id: treatment.id,
+        tenantId,
+        name: treatment.name,
+        durationMin: treatment.durationMin,
+        noShowFee: treatment.noShowFee,
+        price: treatment.price ?? 0,
+        active: treatment.active !== false,
+        requiresHealthDeclaration: treatment.requiresHealthDeclaration,
+        cancellationWindowHours: treatment.cancellationWindowHours || 24,
+        cancellationFeeText: cancellationFeeTextOf(treatment),
+      },
+      update: {
+        name: treatment.name,
+        durationMin: treatment.durationMin,
+        noShowFee: treatment.noShowFee,
+        price: treatment.price ?? 0,
+        active: treatment.active !== false,
+        requiresHealthDeclaration: treatment.requiresHealthDeclaration,
+        cancellationWindowHours: treatment.cancellationWindowHours || 24,
+        cancellationFeeText: cancellationFeeTextOf(treatment),
+      },
+    })
+  }
+}
+
+export async function bookNewAppointment(input: {
+  tenantId: string
+  clientId: string
+  treatmentId: string
+  start: Date
+  durationMin: number
+}) {
+  const clash = await prisma.clinicAppointment.findFirst({
+    where: { tenantId: input.tenantId, status: { in: ACTIVE }, start: input.start },
+  })
+  if (clash) return { ok: false as const, reason: "taken" as const }
+  const created = await prisma.clinicAppointment.create({
+    data: {
+      id: `a-${crypto.randomUUID().slice(0, 8)}`,
+      tenantId: input.tenantId,
+      clientId: input.clientId,
+      treatmentId: input.treatmentId,
+      start: input.start,
+      durationMin: input.durationMin,
+      status: "RESERVED",
+    },
+    include: appointmentInclude,
+  })
+  await prisma.clinicClient.update({
+    where: { id: input.clientId },
+    data: { botStep: "idle", pendingDate: "", activeAppointmentId: created.id, selectedTreatmentId: "" },
+  })
+  await sendBookedTemplate(created)
+  return { ok: true as const, appointment: created }
+}
+
+export async function cancelAppointment(id: string) {
+  return prisma.clinicAppointment.update({
+    where: { id },
+    data: { status: "CANCELLED" },
+    include: appointmentInclude,
+  })
+}
+
+export async function saveInquiry(input: { tenantId: string; clientId: string; body: string }) {
+  return prisma.clinicInquiry.create({ data: input })
+}
+
+export async function savePortfolio(input: {
+  tenantId: string
+  studioName: string
+  portfolioUrl: string
+  images: { id: string; title: string; src: string }[]
+}) {
+  const tenantId = input.tenantId || "clinic-lin"
+  await prisma.clinicProfile.upsert({
+    where: { tenantId },
+    create: {
+      tenantId,
+      name: input.studioName || tenantId,
+      managerName: process.env.CLINIC_MANAGER_NAME || "אורטל",
+      portfolioUrl: input.portfolioUrl || "",
+    },
+    update: { portfolioUrl: input.portfolioUrl || "", name: input.studioName || tenantId },
+  })
+  const usable = input.images
+    .map((image) => ({ ...image, parsed: readImageSource(image.src) }))
+    .filter((image) => image.parsed)
+  if (!usable.length) {
+    await prisma.clinicPortfolioImage.deleteMany({ where: { tenantId } })
+  } else {
+    await prisma.clinicPortfolioImage.deleteMany({
+      where: { tenantId, id: { notIn: usable.map((image) => image.id) } },
+    })
+  }
+  let sort = 0
+  for (const image of usable) {
+    const parsed = image.parsed!
+    await prisma.clinicPortfolioImage.upsert({
+      where: { id: image.id },
+      create: {
+        id: image.id,
+        tenantId,
+        title: image.title || "תיק עבודות",
+        imageUrl: parsed.imageUrl,
+        contentType: parsed.contentType,
+        dataBase64: parsed.dataBase64,
+        sort,
+      },
+      update: {
+        title: image.title || "תיק עבודות",
+        imageUrl: parsed.imageUrl,
+        contentType: parsed.contentType,
+        dataBase64: parsed.dataBase64,
+        sort,
+      },
+    })
+    sort += 1
+  }
+}
+
+function readImageSource(src: string) {
+  const data = src.match(/^data:([^;]+);base64,(.+)$/)
+  if (data) return { imageUrl: "", contentType: data[1] || "image/jpeg", dataBase64: data[2] }
+  if (/^https?:\/\//i.test(src)) return { imageUrl: src, contentType: "image/jpeg", dataBase64: "" }
+  return null
+}
+
+export async function portfolioImages(tenantId: string) {
+  return prisma.clinicPortfolioImage.findMany({
+    where: { tenantId },
+    orderBy: { sort: "asc" },
+  })
+}
+
+export function portfolioMediaUrl(image: { id: string; imageUrl: string; dataBase64: string }) {
+  if (image.imageUrl && !image.dataBase64) return image.imageUrl
+  return `${publicOrigin()}/api/portfolio/media/${image.id}`
+}
+
+export async function portfolioImageRecord(id: string) {
+  return prisma.clinicPortfolioImage.findUnique({ where: { id } })
 }
 
 export async function calendarRecord(appointmentId: string) {

@@ -79,6 +79,8 @@ export type MediaItem = {
   label: string
   tone: number
   src?: string
+  inPortfolio: boolean
+  portfolioTitle: string
 }
 
 export type Declaration = {
@@ -175,6 +177,7 @@ export type DayHours = {
 export type Settings = {
   businessName: string
   tenantId: string
+  portfolioUrl: string
   clientReminderDaysBefore: number
   clientReminderHoursBeforeDay: number
   clientReminderHoursBefore: number

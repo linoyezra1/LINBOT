@@ -30,7 +30,7 @@ import type {
 } from "@/lib/types"
 import { uid } from "@/lib/format"
 import { cancellationFeeTextOf } from "@/lib/treatment-policy"
-import { publishAppointment } from "@/lib/whatsapp/publish-client"
+import { publishAppointment, publishCatalog, publishPortfolio } from "@/lib/whatsapp/publish-client"
 
 const KEY = "linbot-clinic-v1"
 
@@ -85,6 +85,7 @@ type Store = {
   issueInvoice: (appointmentId: string) => void
   complete: (appointmentId: string) => void
   addMedia: (item: Omit<MediaItem, "id">) => void
+  updateMedia: (id: string, patch: Partial<MediaItem>) => void
   publish: (input: { clientId: string; mediaId: string; caption: string; platforms: SocialPlatform[] }) => boolean
   signDeclaration: (input: {
     clientId: string
@@ -130,9 +131,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         return
       }
       if (!parsed.settings.tenantId) parsed.settings.tenantId = "clinic-lin"
+      if (!parsed.settings.portfolioUrl) parsed.settings.portfolioUrl = ""
+      parsed.media = (parsed.media || []).map((item) => ({
+        ...item,
+        inPortfolio: Boolean(item.inPortfolio),
+        portfolioTitle: item.portfolioTitle || item.label || "",
+      }))
       setData(withTreatmentPolicy(parsed))
     } catch {
-      setData(createSeed())
+      setData(withTreatmentPolicy(createSeed()))
     }
   }, [])
 
@@ -147,6 +154,30 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       toast.error("לא הצלחתי לשמור את הנתונים בדפדפן. כדאי להקטין תמונות בגלריה.")
     }
   }, [data])
+
+  const portfolioKey = data
+    ? `${data.settings.portfolioUrl}|${data.media.filter((item) => item.inPortfolio).map((item) => `${item.id}:${item.portfolioTitle}:${item.src?.length || 0}`).join(",")}`
+    : ""
+
+  useEffect(() => {
+    if (!data || !portfolioKey) return
+    const timer = window.setTimeout(() => {
+      void publishPortfolio(data).catch(() => undefined)
+    }, 1200)
+    return () => window.clearTimeout(timer)
+  }, [portfolioKey])
+
+  const catalogKey = data
+    ? `${data.settings.tenantId}|${data.settings.businessName}|${data.treatments.map((item) => `${item.id}:${item.name}:${item.price}:${item.durationMin}:${item.active}`).join(",")}`
+    : ""
+
+  useEffect(() => {
+    if (!data || !catalogKey) return
+    const timer = window.setTimeout(() => {
+      void publishCatalog(data).catch(() => undefined)
+    }, 1200)
+    return () => window.clearTimeout(timer)
+  }, [catalogKey])
 
   useEffect(() => {
     if (!data) return
@@ -429,6 +460,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       addMedia: (item) => {
         setData((prev) => (prev ? { ...prev, media: [{ ...item, id: uid("md") }, ...prev.media] } : prev))
         toast.success("הקובץ נוסף לתיק")
+      },
+      updateMedia: (id, patch) => {
+        setData((prev) =>
+          prev ? { ...prev, media: prev.media.map((item) => (item.id === id ? { ...item, ...patch } : item)) } : prev,
+        )
       },
       publish: (input) => {
         const media = data.media.find((item) => item.id === input.mediaId)

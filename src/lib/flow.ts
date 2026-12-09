@@ -209,6 +209,8 @@ function sendPhoto(data: AppData, thread: Thread): { data: AppData; thread: Thre
           phase: "brow",
           label: "גבות ללא איפור",
           tone: 5,
+          inPortfolio: false,
+          portfolioTitle: "גבות ללא איפור",
         },
         ...data.media,
       ],

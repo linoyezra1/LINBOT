@@ -59,11 +59,11 @@ export function ClientFileView({ id }: { id: string }) {
   async function onFile(file: File | undefined) {
     if (!file) return
     if (file.type.startsWith("video")) {
-      addMedia({ clientId: client!.id, kind: "video", phase, label: file.name, tone: media.length % 6 })
+      addMedia({ clientId: client!.id, kind: "video", phase, label: file.name, tone: media.length % 6, inPortfolio: false, portfolioTitle: "" })
       return
     }
     const src = await shrinkImage(file)
-    addMedia({ clientId: client!.id, kind: "image", phase, label: PHASES[phase], tone: media.length % 6, src })
+    addMedia({ clientId: client!.id, kind: "image", phase, label: PHASES[phase], tone: media.length % 6, src, inPortfolio: false, portfolioTitle: PHASES[phase] })
   }
 
   return (

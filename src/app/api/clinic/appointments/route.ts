@@ -1,4 +1,4 @@
-import { clinicFeed, saveSyncedAppointment, type AppointmentSync } from "@/lib/whatsapp/clinic"
+import { clinicFeed, saveSyncedAppointment, saveTreatmentCatalog, type AppointmentSync } from "@/lib/whatsapp/clinic"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -14,7 +14,21 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const body = (await request.json().catch(() => null)) as AppointmentSync | null
+  const body = (await request.json().catch(() => null)) as (AppointmentSync & { treatments?: AppointmentSync["treatment"][] }) | null
+  if (body?.treatments?.length && !body.appointment?.id) {
+    try {
+      await saveTreatmentCatalog({
+        tenantId: body.tenantId || "clinic-lin",
+        studioName: body.studioName,
+        hours: body.hours,
+        treatments: body.treatments,
+      })
+      return Response.json({ ok: true })
+    } catch (error) {
+      console.error("[clinic:catalog]", error)
+      return Response.json({ error: "מסד הנתונים לא זמין." }, { status: 500 })
+    }
+  }
   if (!body?.appointment?.id || !body.client?.id || !body.treatment?.id) {
     return Response.json({ error: "חסרים פרטי תור." }, { status: 400 })
   }

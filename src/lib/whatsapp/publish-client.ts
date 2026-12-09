@@ -1,5 +1,44 @@
 import type { AppData } from "@/lib/types"
 
+export async function publishPortfolio(data: AppData) {
+  const images = data.media
+    .filter((item) => item.kind === "image" && item.inPortfolio && item.src && (item.portfolioTitle || item.label))
+    .map((item) => ({ id: item.id, title: item.portfolioTitle || item.label, src: item.src || "" }))
+  await fetch("/api/clinic/portfolio", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      tenantId: data.settings.tenantId || "clinic-lin",
+      studioName: data.settings.businessName,
+      portfolioUrl: data.settings.portfolioUrl || "",
+      images,
+    }),
+  })
+}
+
+export async function publishCatalog(data: AppData) {
+  await fetch("/api/clinic/appointments", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      tenantId: data.settings.tenantId || "clinic-lin",
+      studioName: data.settings.businessName,
+      hours: data.settings.hours,
+      treatments: data.treatments.map((treatment) => ({
+        id: treatment.id,
+        name: treatment.name,
+        durationMin: treatment.durationMin,
+        price: treatment.price,
+        active: treatment.active,
+        noShowFee: treatment.noShowFee,
+        requiresHealthDeclaration: treatment.requiresHealthDeclaration,
+        cancellationWindowHours: treatment.cancellationWindowHours,
+        cancellationFeeText: treatment.cancellationFeeText,
+      })),
+    }),
+  })
+}
+
 export async function publishAppointment(data: AppData, appointmentId: string) {
   const appointment = data.appointments.find((item) => item.id === appointmentId)
   const treatment = data.treatments.find((item) => item.id === appointment?.treatmentId)
@@ -18,6 +57,8 @@ export async function publishAppointment(data: AppData, appointmentId: string) {
         id: treatment.id,
         name: treatment.name,
         durationMin: treatment.durationMin,
+        price: treatment.price,
+        active: treatment.active,
         noShowFee: treatment.noShowFee,
         requiresHealthDeclaration: treatment.requiresHealthDeclaration,
         cancellationWindowHours: treatment.cancellationWindowHours,

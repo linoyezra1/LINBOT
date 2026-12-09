@@ -35,6 +35,7 @@ export function createSeed(): AppData {
     settings: {
       businessName: "סטודיו לין",
       tenantId: "clinic-lin",
+      portfolioUrl: "",
       clientReminderDaysBefore: 7,
       clientReminderHoursBeforeDay: 24,
       clientReminderHoursBefore: 2,
@@ -138,12 +139,12 @@ export function createSeed(): AppData {
       appt("a-lia", "c-lia", "s-maya", "t-lash", at(1, 11), "reserved", 1, 220, true, false, false),
     ],
     media: [
-      { id: "m1", clientId: "c-yael", appointmentId: "a-yael", kind: "image", phase: "before", label: "לפני", tone: 0 },
-      { id: "m2", clientId: "c-yael", appointmentId: "a-yael", kind: "image", phase: "after", label: "אחרי", tone: 1 },
-      { id: "m3", clientId: "c-roni", appointmentId: "a-roni-2", kind: "image", phase: "after", label: "אחרי חיזוק", tone: 2 },
-      { id: "m4", clientId: "c-roni", appointmentId: "a-roni-2", kind: "video", phase: "after", label: "סרטון החלמה", tone: 3 },
-      { id: "m5", clientId: "c-liora", kind: "image", phase: "before", label: "לפני פודרה", tone: 4 },
-      { id: "m6", clientId: "c-ortal", kind: "image", phase: "brow", label: "גבות ללא איפור", tone: 5 },
+      { id: "m1", clientId: "c-yael", appointmentId: "a-yael", kind: "image", phase: "before", label: "לפני", tone: 0, inPortfolio: false, portfolioTitle: "לפני" },
+      { id: "m2", clientId: "c-yael", appointmentId: "a-yael", kind: "image", phase: "after", label: "אחרי", tone: 1, inPortfolio: true, portfolioTitle: "שיטה משולבת אחרי" },
+      { id: "m3", clientId: "c-roni", appointmentId: "a-roni-2", kind: "image", phase: "after", label: "אחרי חיזוק", tone: 2, inPortfolio: true, portfolioTitle: "מיקרובליידינג אחרי" },
+      { id: "m4", clientId: "c-roni", appointmentId: "a-roni-2", kind: "video", phase: "after", label: "סרטון החלמה", tone: 3, inPortfolio: false, portfolioTitle: "" },
+      { id: "m5", clientId: "c-liora", kind: "image", phase: "before", label: "לפני פודרה", tone: 4, inPortfolio: false, portfolioTitle: "לפני פודרה" },
+      { id: "m6", clientId: "c-ortal", kind: "image", phase: "brow", label: "גבות ללא איפור", tone: 5, inPortfolio: false, portfolioTitle: "גבות ללא איפור" },
     ],
     declarations: [
       {
