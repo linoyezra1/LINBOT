@@ -26,6 +26,7 @@ import {
 } from "@/lib/whatsapp/clinic"
 import { emptyTwiml, MAIN_MENU_CONTENT_SID, menuFallbackTwiml, portfolioTwiml, publicOrigin, sendContentAttempts, sendListPicker, sendTextMessage, twimlMessages } from "@/lib/whatsapp/content"
 import { jerusalemParts } from "@/lib/whatsapp/time"
+import { customerLine, noteInbound, noteOutbound, twimlBodies, withTranscript } from "@/lib/whatsapp/transcript"
 
 const HEALTH_NOTE =
   "שימי לב: לפני כל טיפול מיקרובליידינג אנו ממלאות הצהרת בריאות מחדש כדי לוודא ששום דבר לא השתנה מאז הפעם הקודמת. לחצי כאן למילוי מהיר לפני ההגעה:"
@@ -39,6 +40,26 @@ export async function replyToWhatsapp(input: {
   buttonPayload: string
   buttonText: string
   listId: string
+  mediaUrl?: string
+}) {
+  const clinic = await clinicForDestination(input.to)
+  const client = await ensureClient(input.from, clinic.tenantId)
+  return withTranscript(client, async () => {
+    noteInbound(customerLine(input))
+    const xml = await dispatchReply(input)
+    for (const line of twimlBodies(xml)) noteOutbound(client.phone, line)
+    return xml
+  })
+}
+
+async function dispatchReply(input: {
+  from: string
+  to: string
+  body: string
+  buttonPayload: string
+  buttonText: string
+  listId: string
+  mediaUrl?: string
 }) {
   const clinic = await clinicForDestination(input.to)
   const client = await ensureClient(input.from, clinic.tenantId)
@@ -96,7 +117,10 @@ async function showMenu(phone: string, clientId: string, firstName: string, mana
     contentSid: MAIN_MENU_CONTENT_SID,
     attempts: [{ "1": firstName, "2": manager, "3": clinicName }, {}],
   })
-  if (sent.ok) return emptyTwiml()
+  if (sent.ok) {
+    noteOutbound(phone, menuTranscript(firstName, manager, clinicName))
+    return emptyTwiml()
+  }
   const listed = await sendListPicker({
     to: phone,
     body: `היי ${firstName}, כאן ${clinicName}. איך אפשר לעזור?`,
@@ -412,6 +436,17 @@ function greetingName(name: string) {
 
 function needsName(name: string) {
   return !name.trim() || name.trim() === "יקרה"
+}
+
+function menuTranscript(firstName: string, manager: string, clinicName: string) {
+  return [
+    `היי ${firstName}, כאן ${clinicName}. איך אפשר לעזור?`,
+    "• קביעת תור חדש — בחירת טיפול ומועד",
+    "• התורים הקרובים שלי — התורים שרשומים על המספר",
+    "• ביטול או שינוי תור — לפי מדיניות הביטולים",
+    `• ${questionTitle(manager)} — נחזור אלייך בהקדם`,
+    "• אשמח לראות תיק עבודות — תמונות מהטיפולים",
+  ].join("\n")
 }
 
 function questionTitle(manager: string) {

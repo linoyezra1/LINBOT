@@ -4,6 +4,7 @@ import { cancellationFeeTextOf } from "@/lib/treatment-policy"
 import { phoneKey } from "@/lib/whatsapp/phone"
 import { formatDateIL, formatTimeIL, hoursUntil, jerusalemParts, jerusalemWeekday, zonedDate } from "@/lib/whatsapp/time"
 import { BOOKED_CONTENT_SID, publicOrigin, sendContentAttempts, sendContentTemplate } from "@/lib/whatsapp/content"
+import { saveOutbound } from "@/lib/whatsapp/transcript"
 
 const ACTIVE = ["RESERVED", "CONFIRMED"]
 
@@ -151,6 +152,12 @@ export async function sendBookedTemplate(appointment: AppointmentRow) {
     attempts: [{ ...body, "7": appointment.id }, body],
   })
   if (!sent.ok) await releaseReminder(appointment.id, "booked")
+  else {
+    await saveOutbound(
+      appointment.client,
+      `היי ${body["1"]}, נקבע עבורך תור ל-${body["2"]} בתאריך ${body["3"]} בשעה ${body["4"]}. שימי לב: במידה ויש שינויים ניתן לעדכן כאן בהודעה עד ${body["5"]} שעות לפני הטיפול. ${body["6"]} מחכה לראותך!\n• הוספה ליומן\n• עדכון / שינוי תור`,
+    )
+  }
   return sent.ok
 }
 
@@ -380,7 +387,16 @@ async function sendReminder(
   const claimed = await claimReminder(appointment.id, kind)
   if (!claimed) return
   const sent = await sendContentTemplate(message)
-  if (!sent.ok) await releaseReminder(appointment.id, kind)
+  if (!sent.ok) {
+    await releaseReminder(appointment.id, kind)
+    return
+  }
+  const vars = message.variables
+  const text =
+    kind === "reminder_2h"
+      ? `היי ${vars["1"]}, תזכורת לתור שלך היום בעוד שעתיים, בשעה ${vars["2"]}, עבור ${vars["3"]}. ${vars["4"]} מחכה לראותך! לניווט מהיר לחצי למטה:\n• ניווט ב-Waze`
+      : `היי ${vars["1"]}, תזכורת לתור שלך מחר, בתאריך ${vars["2"]} בשעה ${vars["3"]}, עבור ${vars["4"]}. ${vars["5"]} מחכה לראותך! נא לאשר הגעה בלחיצה מטה:\n• מאשרת הגעה\n• מבקשת להזיז / לבטל`
+  await saveOutbound(appointment.client, text)
 }
 
 export async function clinicFeed(tenantId: string) {

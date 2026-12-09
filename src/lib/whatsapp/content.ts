@@ -1,4 +1,5 @@
 import { whatsappAddress } from "@/lib/whatsapp/phone"
+import { noteOutbound } from "@/lib/whatsapp/transcript"
 
 export function publicOrigin() {
   return (process.env.PUBLIC_BASE_URL || "https://linbot.up.railway.app").replace(/\/$/, "")
@@ -155,5 +156,12 @@ export async function sendListPicker(input: { to: string; body: string; button: 
   }
   const json = (await created.json()) as { sid?: string }
   if (!json.sid) return false
-  return (await sendContentTemplate({ to: input.to, contentSid: json.sid, variables: {} })).ok
+  const sent = (await sendContentTemplate({ to: input.to, contentSid: json.sid, variables: {} })).ok
+  if (sent) {
+    noteOutbound(
+      input.to,
+      [input.body, ...items.map((item) => `• ${item.item}${item.description ? ` — ${item.description}` : ""}`)].join("\n"),
+    )
+  }
+  return sent
 }

@@ -40,6 +40,7 @@ export async function POST(request: Request) {
       buttonPayload: ButtonPayload,
       buttonText: ButtonText,
       listId: ListId,
+      mediaUrl: MediaUrl0,
     })
     await sweepReminders()
   } catch (error) {

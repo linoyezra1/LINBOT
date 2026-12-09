@@ -7,6 +7,7 @@ import { ArrowRight, Play } from "lucide-react"
 import { PageBody, PageHeader } from "@/components/app-shell"
 import { MEDIA_TONES, StatusBadge } from "@/components/badges"
 import { BookDialog } from "@/components/book-dialog"
+import { SocialIcon } from "@/components/social-icons"
 import { Field } from "@/components/field"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -172,7 +173,12 @@ export function ClientFileView({ id }: { id: string }) {
                 }}
                 disabled={media.length === 0}
               >
-                פרסם ברשתות החברתיות
+                <span className="inline-flex items-center gap-1.5">
+                  פרסום
+                  <SocialIcon platform="instagram" className="size-4" />
+                  <SocialIcon platform="facebook" className="size-4" />
+                  <SocialIcon platform="tiktok" className="size-4" />
+                </span>
               </Button>
               <Field label="שיוך">
                 <select
@@ -224,7 +230,11 @@ export function ClientFileView({ id }: { id: string }) {
                 {posts.map((post) => (
                   <article key={post.id} className="rounded-xl bg-card p-3 text-sm ring-1 ring-foreground/10">
                     <p>{post.caption}</p>
-                    <p className="mt-1 text-xs text-muted-foreground">{post.platforms.join(" · ")}</p>
+                    <p className="mt-1 flex gap-1.5 text-muted-foreground">
+                      {post.platforms.map((platform) => (
+                        <SocialIcon key={platform} platform={platform} className="size-4" />
+                      ))}
+                    </p>
                   </article>
                 ))}
               </div>
@@ -408,14 +418,14 @@ function PublishDialog({
             <Textarea value={caption} onChange={(event) => setCaption(event.target.value)} placeholder="הטקסט שעולה לרשתות" />
           </Field>
           <div className="space-y-2">
-            <PlatformRow label="העלה לאינסטגרם" checked={platforms.includes("instagram")} onChange={(checked) => toggle("instagram", checked)} />
-            <PlatformRow label="העלה לפייסבוק" checked={platforms.includes("facebook")} onChange={(checked) => toggle("facebook", checked)} />
+            <PlatformRow platform="instagram" checked={platforms.includes("instagram")} onChange={(checked) => toggle("instagram", checked)} />
+            <PlatformRow platform="facebook" checked={platforms.includes("facebook")} onChange={(checked) => toggle("facebook", checked)} />
             <PlatformRow
-              label="העלה לטיקטוק"
+              platform="tiktok"
               checked={video && platforms.includes("tiktok")}
               disabled={!video}
               onChange={(checked) => toggle("tiktok", checked)}
-              hint={video ? (isPublicMediaUrl(selected?.src) ? "הסרטון יישלח לטיקטוק מהקישור הציבורי." : "העלי את הסרטון שוב כדי לקבל קישור ציבורי.") : "העלאה לטיקטוק זמינה עבור סרטונים בלבד"}
+              hint={video ? (isPublicMediaUrl(selected?.src) ? "הסרטון יישלח מהקישור הציבורי." : "העלי את הסרטון שוב כדי לקבל קישור ציבורי.") : "זמין עבור סרטונים בלבד"}
             />
           </div>
         </div>
@@ -443,23 +453,24 @@ function PublishDialog({
 }
 
 function PlatformRow({
-  label,
+  platform,
   checked,
   onChange,
   hint,
   disabled,
 }: {
-  label: string
+  platform: SocialPlatform
   checked: boolean
   onChange: (checked: boolean) => void
   hint?: string
   disabled?: boolean
 }) {
+  const name = platform === "instagram" ? "אינסטגרם" : platform === "facebook" ? "פייסבוק" : "טיקטוק"
   return (
     <label className={cn("flex items-start gap-2 text-sm", disabled && "opacity-60")}>
-      <Checkbox checked={checked} disabled={disabled} onCheckedChange={(value) => onChange(value === true)} className="mt-0.5" />
+      <Checkbox checked={checked} disabled={disabled} onCheckedChange={(value) => onChange(value === true)} className="mt-0.5" aria-label={name} />
       <span>
-        {label}
+        <SocialIcon platform={platform} />
         {hint ? <span className="mt-0.5 block text-xs text-muted-foreground">{hint}</span> : null}
       </span>
     </label>

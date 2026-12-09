@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
+import { SocialIcon } from "@/components/social-icons"
 import { Button } from "@/components/ui/button"
 import type { SocialPlatform } from "@/lib/types"
 
@@ -68,11 +69,14 @@ export function SocialAccounts({ tenantId, clinicName }: { tenantId: string; cli
           const account = accounts.find((item) => item.platform === platform)
           return (
             <div key={platform} className="flex items-center justify-between gap-3 rounded-xl border border-border px-3 py-2">
-              <div>
+              <div className="flex items-center gap-2">
+                <SocialIcon platform={platform} />
+                <div>
                 <p className="text-sm font-medium">{LABELS[platform]}</p>
                 <p className="text-xs text-muted-foreground">
                   {account?.connected ? `מחובר${account.username ? ` · ${account.username}` : ""}` : "לא מחובר"}
                 </p>
+                </div>
               </div>
               <Button type="button" size="sm" variant={account?.connected ? "secondary" : "default"} disabled={busy === platform} onClick={() => connect(platform)}>
                 {account?.connected ? "חיבור מחדש" : "חבר חשבון"}

@@ -92,6 +92,7 @@ model ClinicClient {
   createdAt           DateTime      @default(now())
   updatedAt           DateTime      @updatedAt
   appointments        ClinicAppointment[]
+  messages            ClinicMessage[]
 
   @@index([phoneKey])
   @@index([tenantId])
@@ -139,6 +140,19 @@ model ClinicPortfolioImage {
   updatedAt   DateTime      @updatedAt
 
   @@index([tenantId, sort])
+}
+
+model ClinicMessage {
+  id        String       @id @default(cuid())
+  tenantId  String
+  clientId  String
+  client    ClinicClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  direction String
+  body      String
+  createdAt DateTime     @default(now())
+
+  @@index([clientId, createdAt])
+  @@index([tenantId, createdAt])
 }
 
 model ClinicInquiry {
