@@ -18,6 +18,7 @@ import { DAY_NAMES, formatDateOnly, formatMoney, formatTime, formatWhen, startOf
 import { balanceDue, paymentLabel, treatmentOf } from "@/lib/rules"
 import { useApp } from "@/lib/store"
 import type { Appointment, MediaItem, SocialPlatform } from "@/lib/types"
+import { isPublicMediaUrl, uploadPublicMedia } from "@/lib/upload-media"
 import { cn } from "@/lib/utils"
 
 const PHASES: Record<MediaItem["phase"], string> = {
@@ -35,6 +36,7 @@ export function ClientFileView({ id }: { id: string }) {
   const [publishMediaId, setPublishMediaId] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const [phase, setPhase] = useState<MediaItem["phase"]>("after")
+  const [uploading, setUploading] = useState(false)
 
   if (!client) {
     return (
@@ -57,13 +59,26 @@ export function ClientFileView({ id }: { id: string }) {
   const posts = data.posts.filter((item) => item.clientId === client.id)
 
   async function onFile(file: File | undefined) {
-    if (!file) return
-    if (file.type.startsWith("video")) {
-      addMedia({ clientId: client!.id, kind: "video", phase, label: file.name, tone: media.length % 6, inPortfolio: false, portfolioTitle: "" })
-      return
+    if (!file || !client) return
+    setUploading(true)
+    try {
+      const uploaded = await uploadPublicMedia(file)
+      const video = uploaded.kind === "video" || file.type.startsWith("video")
+      addMedia({
+        clientId: client.id,
+        kind: video ? "video" : "image",
+        phase,
+        label: video ? file.name : PHASES[phase],
+        tone: media.length % 6,
+        src: uploaded.url,
+        inPortfolio: false,
+        portfolioTitle: video ? file.name.replace(/\.[^.]+$/, "") : PHASES[phase],
+      })
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "ההעלאה נכשלה")
+    } finally {
+      setUploading(false)
     }
-    const src = await shrinkImage(file)
-    addMedia({ clientId: client!.id, kind: "image", phase, label: PHASES[phase], tone: media.length % 6, src, inPortfolio: false, portfolioTitle: PHASES[phase] })
   }
 
   return (
@@ -170,8 +185,8 @@ export function ClientFileView({ id }: { id: string }) {
                   <option value="other">כללי</option>
                 </select>
               </Field>
-              <Button type="button" className="mt-6" variant="outline" onClick={() => fileRef.current?.click()}>
-                העלאה
+              <Button type="button" className="mt-6" variant="outline" disabled={uploading} onClick={() => fileRef.current?.click()}>
+                {uploading ? "מעלים..." : "העלאה"}
               </Button>
               <input
                 ref={fileRef}
@@ -184,6 +199,7 @@ export function ClientFileView({ id }: { id: string }) {
                 }}
               />
             </div>
+            <p className="text-xs text-muted-foreground">התמונה או הסרטון נשמרים בענן. השיתוף לטיקטוק ולרשתות משתמש בקישור הציבורי.</p>
             <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
               {media.map((item) => (
                 <button
@@ -265,7 +281,14 @@ function ProfileForm({ clientId }: { clientId: string }) {
 }
 
 function Tile({ item }: { item: MediaItem }) {
-  if (item.src) {
+  if (item.kind === "video" && item.src) {
+    return <video src={item.src} className="aspect-[4/5] w-full object-cover" muted playsInline />
+  }
+  if (item.src && isPublicMediaUrl(item.src)) {
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={item.src} alt={item.label} className="aspect-[4/5] w-full object-cover" />
+  }
+  if (item.src?.startsWith("data:image")) {
     // eslint-disable-next-line @next/next/no-img-element
     return <img src={item.src} alt={item.label} className="aspect-[4/5] w-full object-cover" />
   }
@@ -318,6 +341,10 @@ function PublishDialog({
   }
   async function send(nextPlatforms: SocialPlatform[]) {
     if (!selected) return
+    if (!isPublicMediaUrl(selected.src)) {
+      toast.error("לקובץ הזה אין קישור ציבורי. העלי אותו שוב לגלריה, ואז אפשר לשתף אותו.")
+      return
+    }
     const chosen = selected.kind === "video" ? nextPlatforms : nextPlatforms.filter((item) => item !== "tiktok")
     if (chosen.length === 0) {
       toast.error("בחרי לפחות רשת אחת.")
@@ -388,7 +415,7 @@ function PublishDialog({
               checked={video && platforms.includes("tiktok")}
               disabled={!video}
               onChange={(checked) => toggle("tiktok", checked)}
-              hint={video ? "סרטון יכול לעלות לטיקטוק." : "העלאה לטיקטוק זמינה עבור סרטונים בלבד"}
+              hint={video ? (isPublicMediaUrl(selected?.src) ? "הסרטון יישלח לטיקטוק מהקישור הציבורי." : "העלי את הסרטון שוב כדי לקבל קישור ציבורי.") : "העלאה לטיקטוק זמינה עבור סרטונים בלבד"}
             />
           </div>
         </div>
@@ -531,16 +558,4 @@ function Back() {
       <ArrowRight className="size-5" />
     </Link>
   )
-}
-
-async function shrinkImage(file: File) {
-  const bitmap = await createImageBitmap(file)
-  const scale = Math.min(1, 900 / Math.max(bitmap.width, bitmap.height))
-  const canvas = document.createElement("canvas")
-  canvas.width = Math.max(1, Math.round(bitmap.width * scale))
-  canvas.height = Math.max(1, Math.round(bitmap.height * scale))
-  const context = canvas.getContext("2d")
-  if (!context) return ""
-  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-  return canvas.toDataURL("image/jpeg", 0.72)
 }

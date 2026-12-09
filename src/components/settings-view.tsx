@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import { toast } from "sonner"
 import { PageBody, PageHeader } from "@/components/app-shell"
 import { Field } from "@/components/field"
 import { SocialAccounts } from "@/components/social-accounts"
@@ -11,6 +12,7 @@ import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { DAY_NAMES, uid } from "@/lib/format"
 import { useApp } from "@/lib/store"
+import { uploadPublicMedia } from "@/lib/upload-media"
 import type { Member, Settings, Staff } from "@/lib/types"
 
 export function SettingsView() {
@@ -58,21 +60,23 @@ export function SettingsView() {
                 const file = event.target.files?.[0]
                 event.target.value = ""
                 if (!file) return
-                const reader = new FileReader()
-                reader.onload = () => {
-                  const title = file.name.replace(/\.[^.]+$/, "")
-                  addMedia({
-                    clientId: "",
-                    kind: "image",
-                    phase: "other",
-                    label: title,
-                    tone: data.media.length % 6,
-                    src: String(reader.result || ""),
-                    inPortfolio: true,
-                    portfolioTitle: title,
+                const title = file.name.replace(/\.[^.]+$/, "")
+                void uploadPublicMedia(file)
+                  .then((uploaded) => {
+                    addMedia({
+                      clientId: "",
+                      kind: "image",
+                      phase: "other",
+                      label: title,
+                      tone: data.media.length % 6,
+                      src: uploaded.url,
+                      inPortfolio: true,
+                      portfolioTitle: title,
+                    })
                   })
-                }
-                reader.readAsDataURL(file)
+                  .catch((error: unknown) => {
+                    toast.error(error instanceof Error ? error.message : "ההעלאה נכשלה")
+                  })
               }}
             />
           </Field>

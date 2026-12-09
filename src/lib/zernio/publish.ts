@@ -34,7 +34,7 @@ export async function publishClinicPost(input: {
     throw error
   }
   if (!isPublicHttpUrl(input.mediaUrl)) {
-    const error = new Error("Zernio מקבל רק קישור ציבורי לקובץ. קובץ שנשמר רק בדפדפן לא נשלח.") as Error & { status?: number }
+    const error = new Error("Zernio מקבל רק קישור ציבורי. העלי את הקובץ שוב לגלריה כדי שיישמר בענן, ואז שתפי.") as Error & { status?: number }
     error.status = 400
     throw error
   }
