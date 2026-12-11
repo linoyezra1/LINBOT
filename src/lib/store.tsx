@@ -132,6 +132,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }
       if (!parsed.settings.tenantId) parsed.settings.tenantId = "clinic-lin"
       if (!parsed.settings.portfolioUrl) parsed.settings.portfolioUrl = ""
+      if (!parsed.settings.businessNumber) parsed.settings.businessNumber = ""
       parsed.media = (parsed.media || []).map((item) => ({
         ...item,
         inPortfolio: Boolean(item.inPortfolio),

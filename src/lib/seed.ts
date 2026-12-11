@@ -36,6 +36,7 @@ export function createSeed(): AppData {
       businessName: "סטודיו לין",
       tenantId: "clinic-lin",
       portfolioUrl: "",
+      businessNumber: "",
       clientReminderDaysBefore: 7,
       clientReminderHoursBeforeDay: 24,
       clientReminderHoursBefore: 2,

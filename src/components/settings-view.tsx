@@ -1,5 +1,6 @@
 "use client"
 
+import { useRouter } from "next/navigation"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
 import { PageBody, PageHeader } from "@/components/app-shell"
@@ -12,10 +13,12 @@ import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { DAY_NAMES, uid } from "@/lib/format"
 import { useApp } from "@/lib/store"
+import { publishBusinessNumber } from "@/lib/whatsapp/publish-client"
 import { uploadPublicMedia } from "@/lib/upload-media"
 import type { Member, Settings, Staff } from "@/lib/types"
 
 export function SettingsView() {
+  const router = useRouter()
   const { data, saveSettings, saveStaff, deleteStaff, saveMember, deleteMember, resetDemo, updateMedia, addMedia } = useApp()
   const [settings, setSettings] = useState<Settings>(data.settings)
   const patch = (partial: Partial<Settings>) => setSettings((current) => ({ ...current, ...partial }))
@@ -30,7 +33,13 @@ export function SettingsView() {
         title="הגדרות"
         subtitle={settings.businessName}
         action={
-          <Button type="button" onClick={() => saveSettings(settings)}>
+          <Button
+            type="button"
+            onClick={() => {
+              saveSettings(settings)
+              void publishBusinessNumber(settings).finally(() => router.refresh())
+            }}
+          >
             שמירה
           </Button>
         }
@@ -44,6 +53,17 @@ export function SettingsView() {
         <Card title="העסק">
           <Field label="שם העסק">
             <Input value={settings.businessName} onChange={(event) => patch({ businessName: event.target.value })} />
+          </Field>
+          <Field label="מספר עוסק" hint="9 ספרות. נשמר בפוטר כדי שטוויליו יוכל לקרוא אותו.">
+            <Input
+              value={settings.businessNumber}
+              onChange={(event) => patch({ businessNumber: event.target.value.replace(/\D/g, "").slice(0, 9) })}
+              inputMode="numeric"
+              dir="ltr"
+              className="text-left"
+              maxLength={9}
+              placeholder="000000000"
+            />
           </Field>
           <Field label="קישור לתיק עבודות" hint="אינסטגרם או גלריה. נשלח יחד עם התמונות שסומנו.">
             <Input value={settings.portfolioUrl} onChange={(event) => patch({ portfolioUrl: event.target.value })} dir="ltr" className="text-left" placeholder="https://" />

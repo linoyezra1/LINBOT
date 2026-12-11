@@ -178,6 +178,7 @@ export type Settings = {
   businessName: string
   tenantId: string
   portfolioUrl: string
+  businessNumber: string
   clientReminderDaysBefore: number
   clientReminderHoursBeforeDay: number
   clientReminderHoursBefore: number

@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next"
 import { Assistant } from "next/font/google"
 import { AppShell } from "@/components/app-shell"
+import { SiteFooter } from "@/components/site-footer"
 import { Toaster } from "@/components/ui/sonner"
 import { StoreProvider } from "@/lib/store"
 import "./globals.css"
@@ -31,6 +32,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         <StoreProvider>
           <AppShell>{children}</AppShell>
         </StoreProvider>
+        <SiteFooter />
         <Toaster position="top-center" richColors />
       </body>
     </html>

@@ -600,6 +600,29 @@ export async function saveInquiry(input: { tenantId: string; clientId: string; b
   return prisma.clinicInquiry.create({ data: input })
 }
 
+export async function saveBusinessNumber(input: { tenantId: string; businessNumber: string }) {
+  const tenantId = input.tenantId || "clinic-lin"
+  const businessNumber = input.businessNumber.replace(/\D/g, "").slice(0, 9)
+  await prisma.clinicProfile.upsert({
+    where: { tenantId },
+    create: {
+      tenantId,
+      name: "אורטל ביטון",
+      managerName: process.env.CLINIC_MANAGER_NAME || "אורטל",
+      businessNumber,
+    },
+    update: { businessNumber },
+  })
+  return businessNumber
+}
+
+export async function publicBusinessNumber(tenantId = "clinic-lin") {
+  const clinic =
+    (await prisma.clinicProfile.findUnique({ where: { tenantId } })) ||
+    (await prisma.clinicProfile.findFirst({ orderBy: { createdAt: "asc" } }))
+  return clinic?.businessNumber || ""
+}
+
 export async function savePortfolio(input: {
   tenantId: string
   studioName: string

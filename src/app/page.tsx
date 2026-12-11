@@ -1,5 +1,5 @@
-import { redirect } from "next/navigation"
+import { CalendarView } from "@/components/calendar-view"
 
 export default function Page() {
-  redirect("/calendar")
+  return <CalendarView />
 }

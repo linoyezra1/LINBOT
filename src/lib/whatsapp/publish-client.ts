@@ -1,5 +1,16 @@
 import type { AppData } from "@/lib/types"
 
+export async function publishBusinessNumber(settings: AppData["settings"]) {
+  await fetch("/api/clinic/profile", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      tenantId: settings.tenantId || "clinic-lin",
+      businessNumber: settings.businessNumber || "",
+    }),
+  })
+}
+
 export async function publishPortfolio(data: AppData) {
   const images = data.media
     .filter((item) => item.kind === "image" && item.inPortfolio && item.src && (item.portfolioTitle || item.label))

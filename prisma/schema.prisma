@@ -45,7 +45,8 @@ model ClinicProfile {
   managerPhone String              @default("")
   whatsappKey  String              @default("")
   address      String              @default("")
-  portfolioUrl String              @default("")
+  portfolioUrl   String              @default("")
+  businessNumber String              @default("")
   portfolio    ClinicPortfolioImage[]
   hoursJson    String              @default("[]")
   createdAt    DateTime            @default(now())
