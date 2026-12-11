@@ -148,7 +148,7 @@ function chooseTreatment(data: AppData, thread: Thread, treatmentId: string): { 
         ? push(
             next,
             "bot",
-            `עברו יותר מ-${treatment.newClientAfterMonths} חודשים, אז זה טיפול חדש: מחיר וזמן של לקוחה חדשה, ומתחילים שוב בסינון ותמונת גבות.`,
+            "עבר הרבה זמן מהטיפול האחרון, אז מתחילים שוב בסינון ותמונת גבות.",
           )
         : push(next, "bot", "לפני קביעת טיפול ראשון יש שאלון התאמה קצר, ואחר כך תמונת גבות.")
       return { data, thread: askScreening(data, next) }
@@ -157,7 +157,7 @@ function chooseTreatment(data: AppData, thread: Thread, treatmentId: string): { 
       next = push(
         next,
         "bot",
-        `זה חידוש. עד ${treatment.returningWithinMonths} חודשים את לקוחה חוזרת, וגם אחרי זה — עד ${treatment.newClientAfterMonths} חודשים — נשארים המחיר והזמן של לקוחה חוזרת.`,
+        "זה חידוש. מתחילים שוב בסינון ותמונת גבות.",
       )
     } else if (series.nextIndex === 2) {
       next = push(next, "bot", "זה תור הטאץ׳-אפ. הוא נפתח רק אחרי שעבר חודש מהטיפול הראשון.")

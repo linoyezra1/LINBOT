@@ -29,6 +29,7 @@ import type {
   Treatment,
 } from "@/lib/types"
 import { uid } from "@/lib/format"
+import { STUDIO_LEGAL_NAME } from "@/lib/studio"
 import { cancellationFeeTextOf, protocolFieldsFromGlobal } from "@/lib/treatment-policy"
 import { publishAppointment, publishCatalog, publishPortfolio } from "@/lib/whatsapp/publish-client"
 
@@ -84,8 +85,10 @@ type Store = {
   saveSettings: (settings: Settings) => void
   saveProtocols: (protocols: ProtocolContent) => void
   saveTreatment: (treatment: Treatment) => void
-  deleteTreatment: (id: string) => void
+  duplicateTreatment: (id: string) => string | null
+  deleteTreatment: (id: string) => boolean
   saveClient: (client: Client, quiet?: boolean) => void
+  deleteClient: (id: string) => Promise<void>
   saveStaff: (person: Staff) => void
   deleteStaff: (id: string) => void
   saveMember: (member: Member) => void
@@ -94,10 +97,12 @@ type Store = {
   cancel: (appointmentId: string) => void
   markMissed: (appointmentId: string) => void
   markPaid: (appointmentId: string, kind: "deposit" | "balance", paid?: boolean) => void
+  setAppointmentPrice: (appointmentId: string, price: number) => void
   issueInvoice: (appointmentId: string, receiptLabel?: string) => void
   complete: (appointmentId: string) => void
   addMedia: (item: Omit<MediaItem, "id">) => void
   updateMedia: (id: string, patch: Partial<MediaItem>) => void
+  deleteMedia: (id: string) => void
   publish: (input: { clientId: string; mediaId: string; caption: string; platforms: SocialPlatform[] }) => boolean
   signDeclaration: (input: {
     clientId: string
@@ -167,6 +172,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const knownAppointments = useRef<Map<string, string> | null>(null)
   const appliedFromServer = useRef(new Set<string>())
+  const deletedClients = useRef(new Set<string>())
+
+  useEffect(() => {
+    if (!data) return
+    const name = data.settings.businessName.trim()
+    document.title = !name || name === "סטודיו לין" ? STUDIO_LEGAL_NAME : name
+  }, [data?.settings.businessName])
 
   useEffect(() => {
     if (!data) return
@@ -255,6 +267,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             continue
           }
           if (localStatus === "cancelled") continue
+          if (deletedClients.current.has(item.clientId)) continue
           const staffId = prev.staff[0]?.id
           if (!staffId) continue
           appliedFromServer.current.add(`${item.id}:reserved`)
@@ -331,11 +344,36 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         })
         toast.success("הטיפול נשמר")
       },
+      duplicateTreatment: (id) => {
+        const source = data.treatments.find((item) => item.id === id)
+        if (!source) return null
+        const copyId = uid("t")
+        const copy: Treatment = {
+          ...source,
+          id: copyId,
+          name: `${source.name} עותק`,
+          screening: source.screening.map((item) => ({ ...item })),
+          declarationItems: source.declarationItems.map((item) => ({ ...item })),
+        }
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                treatments: [...prev.treatments, copy],
+                staff: prev.staff.map((person) =>
+                  person.treatmentIds.includes(id) ? { ...person, treatmentIds: [...person.treatmentIds, copyId] } : person,
+                ),
+              }
+            : prev,
+        )
+        toast.success("הטיפול שוכפל")
+        return copyId
+      },
       deleteTreatment: (id) => {
         const used = data.appointments.some((item) => item.treatmentId === id)
         if (used) {
           toast.error("אי אפשר למחוק טיפול שכבר יש לו תורים. אפשר להפוך אותו ללא פעיל.")
-          return
+          return false
         }
         setData((prev) =>
           prev
@@ -349,6 +387,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               }
             : prev,
         )
+        return true
       },
       saveClient: (client, quiet) => {
         setData((prev) => {
@@ -360,6 +399,38 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           }
         })
         if (!quiet) toast.success("תיק הלקוחה נשמר")
+      },
+      deleteClient: async (id) => {
+        deletedClients.current.add(id)
+        const tenantId = data.settings.tenantId || "clinic-lin"
+        let serverError = ""
+        try {
+          const response = await fetch(`/api/clinic/clients/${encodeURIComponent(id)}?tenantId=${encodeURIComponent(tenantId)}`, { method: "DELETE" })
+          if (!response.ok) {
+            const body = (await response.json().catch(() => null)) as { error?: string } | null
+            serverError = body?.error || "לא הצלחתי למחוק את הלקוחה בשרת."
+          }
+        } catch {
+          serverError = "לא הצלחתי למחוק את הלקוחה בשרת."
+        }
+        setData((prev) => {
+          if (!prev) return prev
+          const appointmentIds = new Set(prev.appointments.filter((item) => item.clientId === id).map((item) => item.id))
+          return {
+            ...prev,
+            clients: prev.clients.filter((item) => item.id !== id),
+            appointments: prev.appointments.filter((item) => item.clientId !== id),
+            media: prev.media.filter((item) => item.clientId !== id),
+            declarations: prev.declarations.filter((item) => item.clientId !== id),
+            reviews: prev.reviews.filter((item) => item.clientId !== id),
+            posts: prev.posts.filter((item) => item.clientId !== id),
+            threads: prev.threads.filter((item) => item.clientId !== id),
+            alerts: prev.alerts.filter((item) => item.clientId !== id && !(item.appointmentId && appointmentIds.has(item.appointmentId))),
+            activeThreadClientId: prev.activeThreadClientId === id ? "" : prev.activeThreadClientId,
+          }
+        })
+        if (serverError) toast.error(`הלקוחה הוסרה מהרשימה. ${serverError}`)
+        else toast.success("הלקוחה נמחקה")
       },
       saveStaff: (person) => {
         setData((prev) => {
@@ -442,6 +513,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         })
         toast.success(paid ? "התשלום סומן." : "סימון התשלום הוסר")
       },
+      setAppointmentPrice: (appointmentId, price) => {
+        const amount = Number.isFinite(price) ? Math.max(0, price) : 0
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                appointments: prev.appointments.map((item) => (item.id === appointmentId ? { ...item, price: amount } : item)),
+              }
+            : prev,
+        )
+      },
       issueInvoice: (appointmentId, receiptLabel) => {
         const appointment = data.appointments.find((item) => item.id === appointmentId)
         if (!appointment) return
@@ -486,6 +568,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setData((prev) =>
           prev ? { ...prev, media: prev.media.map((item) => (item.id === id ? { ...item, ...patch } : item)) } : prev,
         )
+      },
+      deleteMedia: (id) => {
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                media: prev.media.filter((item) => item.id !== id),
+                posts: prev.posts.filter((item) => item.mediaId !== id),
+              }
+            : prev,
+        )
+        toast.success("הקובץ נמחק מהגלריה")
       },
       publish: (input) => {
         const media = data.media.find((item) => item.id === input.mediaId)

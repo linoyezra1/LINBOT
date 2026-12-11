@@ -99,8 +99,7 @@ export function CalendarView() {
               <div />
               {data.staff.map((person) => (
                 <div key={person.id} className="border-s border-border px-2 py-2 text-center">
-                  <p className="text-[10px] text-muted-foreground">{calendarLabel(data, person.id).split(" · ")[0]}</p>
-                  <p className="text-xs font-semibold">{person.name}</p>
+                  <p className="text-xs font-semibold">{calendarLabel(data, person.id)}</p>
                 </div>
               ))}
             </div>

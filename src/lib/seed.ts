@@ -249,7 +249,7 @@ export function createSeed(): AppData {
         id: "al-hila",
         kind: "appointment",
         title: "תור שנקבע",
-        body: "הילה שמש · מיקרובליידינג · מחר ב־11:00 · נועה ברק · חדר 1. המקדמה עדיין לא שולמה.",
+        body: "הילה שמש · מיקרובליידינג · מחר ב־11:00 · נועה ברק. המקדמה עדיין לא שולמה.",
         at: at(-1, 16),
         clientId: "c-hila",
         appointmentId: "a-hila",

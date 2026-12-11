@@ -7,6 +7,7 @@ import { PageBody, PageHeader } from "@/components/app-shell"
 import { Field } from "@/components/field"
 import { SocialAccounts } from "@/components/social-accounts"
 import { Button } from "@/components/ui/button"
+import { CollapsibleSection } from "@/components/ui/collapsible-section"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
@@ -47,7 +48,8 @@ export function SettingsView() {
         }
       />
       <PageBody>
-        <Card title="העסק">
+        <CollapsibleSection title="העסק">
+          <div className="space-y-3">
           <Field label="שם העסק">
             <Input value={settings.businessName} onChange={(event) => patch({ businessName: event.target.value })} />
           </Field>
@@ -111,9 +113,11 @@ export function SettingsView() {
           <a href={`/p/${settings.siteSlug || settings.tenantId || "clinic-lin"}`} className="inline-block text-sm font-medium text-primary">
             פתיחת האתר האישי
           </a>
-        </Card>
+          </div>
+        </CollapsibleSection>
 
-        <Card title="תזכורות, יחסית למועד התור">
+        <CollapsibleSection title="תזכורות" subtitle="יחסית למועד התור">
+          <div className="space-y-3">
           <div className="grid gap-3 md:grid-cols-2">
             <Field label="ימים לפני — אישור הגעה">
               <Input type="number" value={settings.clientReminderDaysBefore} onChange={(event) => patch({ clientReminderDaysBefore: Number(event.target.value) })} />
@@ -133,18 +137,22 @@ export function SettingsView() {
           </div>
           <Toggle label="הודעה לקוסמטיקאית ברגע שנקבע תור" checked={settings.staffNotifyOnBook} onChange={(checked) => patch({ staffNotifyOnBook: checked })} />
           <Toggle label="תזכורת לקוסמטיקאית יום לפני" checked={settings.staffNotifyDayBefore} onChange={(checked) => patch({ staffNotifyDayBefore: checked })} />
-        </Card>
+          </div>
+        </CollapsibleSection>
 
-        <Card title="הטבת יום הולדת">
+        <CollapsibleSection title="הטבת יום הולדת">
+          <div className="space-y-3">
           <Field label="כמה ימים מראש">
             <Input type="number" value={settings.birthdayLeadDays} onChange={(event) => patch({ birthdayLeadDays: Number(event.target.value) })} />
           </Field>
           <Field label="נוסח ההודעה">
             <Textarea value={settings.birthdayMessage} onChange={(event) => patch({ birthdayMessage: event.target.value })} />
           </Field>
-        </Card>
+          </div>
+        </CollapsibleSection>
 
-        <Card title="שעות פעילות">
+        <CollapsibleSection title="שעות פעילות">
+          <div className="space-y-3">
           <div className="space-y-2">
             {settings.hours.map((row) => (
               <div key={row.day} className="grid grid-cols-[5rem_auto_1fr_1fr] items-center gap-2">
@@ -180,11 +188,12 @@ export function SettingsView() {
               </div>
             ))}
           </div>
-        </Card>
+        </CollapsibleSection>
 
-        <Card title="צוות ויומנים">
+        <CollapsibleSection title="קוסמטיקאיות">
+          <div className="space-y-3">
           <p className="text-xs text-muted-foreground">
-            לכל קוסמטיקאית אפשר לפתוח יותר מיומן אחד, למשל שני חדרי טיפולים. לכל יומן יש שם, והם יכולים לעבוד במקביל.
+            לכל קוסמטיקאית אפשר לפתוח יותר מיומן אחד, כדי לטפל במקביל. ביומן מופיע רק השם שלה.
           </p>
           {data.members
             .filter((member) => member.role === "cosmetician")
@@ -201,7 +210,7 @@ export function SettingsView() {
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => saveStaff({ id: uid("s"), name: "חדר חדש", memberId: member.id, treatmentIds: [] })}
+                    onClick={() => saveStaff({ id: uid("s"), name: member.name, memberId: member.id, treatmentIds: [] })}
                   >
                     יומן נוסף
                   </Button>
@@ -218,9 +227,11 @@ export function SettingsView() {
           >
             קוסמטיקאית חדשה
           </Button>
-        </Card>
+          </div>
+        </CollapsibleSection>
 
-        <Card title="חיבורים">
+        <CollapsibleSection title="חיבורים">
+          <div className="space-y-3">
           <div className="grid gap-3 md:grid-cols-3">
             <Field label="ספק סליקה">
               <Input value={settings.paymentProvider} onChange={(event) => patch({ paymentProvider: event.target.value })} />
@@ -242,7 +253,8 @@ export function SettingsView() {
           <Field label="מפתח וואטסאפ">
             <Input value={settings.apiWhatsapp} onChange={(event) => patch({ apiWhatsapp: event.target.value })} dir="ltr" className="text-left" />
           </Field>
-        </Card>
+          </div>
+        </CollapsibleSection>
       </PageBody>
     </>
   )
@@ -261,15 +273,6 @@ function MemberName({ member, onSave }: { member: Member; onSave: (member: Membe
         שמירת שם
       </Button>
     </div>
-  )
-}
-
-function Card({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <section className="space-y-3 rounded-xl bg-card p-4 ring-1 ring-foreground/10">
-      <h2 className="text-sm font-semibold">{title}</h2>
-      {children}
-    </section>
   )
 }
 
@@ -292,13 +295,9 @@ function StaffCard({
   onDelete: (id: string) => void
 }) {
   const { data } = useApp()
-  const [name, setName] = useState(person.name)
   const [treatmentIds, setTreatmentIds] = useState(person.treatmentIds)
   return (
     <div className="space-y-2 rounded-lg border border-border p-3">
-      <Field label="שם היומן">
-        <Input value={name} onChange={(event) => setName(event.target.value)} />
-      </Field>
       <div className="space-y-1">
         {data.treatments.map((treatment) => (
           <label key={treatment.id} className="flex items-center gap-2 text-sm">
@@ -315,7 +314,7 @@ function StaffCard({
         ))}
       </div>
       <div className="flex gap-2">
-        <Button type="button" size="sm" onClick={() => onSave({ ...person, name, treatmentIds })}>
+        <Button type="button" size="sm" onClick={() => onSave({ ...person, treatmentIds })}>
           שמירת יומן
         </Button>
         <Button type="button" size="sm" variant="ghost" onClick={() => onDelete(person.id)}>

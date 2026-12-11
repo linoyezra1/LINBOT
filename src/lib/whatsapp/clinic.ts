@@ -769,6 +769,21 @@ export async function portfolioImageRecord(id: string) {
   return prisma.clinicPortfolioImage.findUnique({ where: { id } })
 }
 
+export async function deleteClinicClient(tenantId: string, clientId: string) {
+  const existing = await prisma.clinicClient.findFirst({ where: { id: clientId, tenantId } })
+  if (!existing) {
+    console.log("[clinic:client] delete skipped, client was not on the server", { tenantId, clientId })
+    return { deleted: false }
+  }
+  await prisma.$transaction([
+    prisma.clinicInquiry.deleteMany({ where: { tenantId, clientId } }),
+    prisma.clinicNotice.deleteMany({ where: { tenantId, clientId } }),
+    prisma.clinicClient.delete({ where: { id: clientId } }),
+  ])
+  console.log("[clinic:client] deleted", { tenantId, clientId, name: existing.name })
+  return { deleted: true }
+}
+
 export async function calendarRecord(appointmentId: string) {
   return prisma.clinicAppointment.findUnique({
     where: { id: appointmentId },

@@ -21,7 +21,7 @@ export function calendarLabel(data: AppData, staffId: string) {
   const calendar = staffOf(data, staffId)
   if (!calendar) return ""
   const member = memberOf(data, calendar.memberId)
-  return member ? `${member.name} · ${calendar.name}` : calendar.name
+  return member?.name || calendar.name
 }
 
 export function appointmentEnd(appointment: Appointment, data: AppData) {
@@ -238,8 +238,8 @@ export function clientStanding(data: AppData, clientId: string, treatment: Treat
 
 export function visitPlan(data: AppData, clientId: string, treatment: Treatment, now = new Date()) {
   const standing = clientStanding(data, clientId, treatment, now)
-  const durationMin = standing === "new" ? treatment.newClientDurationMin : treatment.durationMin
-  const price = standing === "new" ? treatment.newClientPrice : treatment.price
+  const durationMin = treatment.durationMin
+  const price = treatment.price
   return {
     standing,
     durationMin,
@@ -389,7 +389,7 @@ export function priceReply(data: AppData) {
     .filter((item) => item.active)
     .map(
       (item) =>
-        `${item.name} — חדשה ${item.newClientPrice.toLocaleString("he-IL")} ₪ / ${item.newClientDurationMin} דק׳ · חוזרת ${item.price.toLocaleString("he-IL")} ₪ / ${item.durationMin} דק׳ · התארגנות ${item.bufferMin} דק׳`,
+        `${item.name} — ${item.price.toLocaleString("he-IL")} ₪ / ${item.durationMin} דק׳ · התארגנות ${item.bufferMin} דק׳`,
     )
   return `מחירון ${data.settings.businessName}:\n${lines.join("\n")}\n\nלתיאום תור כתבי את שם הטיפול.`
 }

@@ -2,12 +2,13 @@
 
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { ArrowRight } from "lucide-react"
 import { toast } from "sonner"
 import { PageBody, PageHeader } from "@/components/app-shell"
 import { Field } from "@/components/field"
 import { TreatmentProtocolFields } from "@/components/treatment-protocol-fields"
+import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -24,6 +25,12 @@ const TOPICS = [
   { href: "#protocols", label: "פרוטוקולים" },
   { href: "#messages", label: "הודעות" },
 ]
+
+function protocolLabel(value: string) {
+  if (value === "micropigmentation") return "מיקרופיגמנטציה"
+  if (value === "regular") return "טיפול שוטף"
+  return ""
+}
 
 function empty(protocols: ProtocolContent): Treatment {
   return {
@@ -60,6 +67,17 @@ export function TreatmentEditor({ id }: { id?: string }) {
     if (!id) return empty(data.protocols)
     return data.treatments.find((item) => item.id === id) ?? null
   })
+  const [typeMenuOpen, setTypeMenuOpen] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const typeHold = useRef({ timer: 0, armed: false, x: 0, y: 0, suppress: false })
+
+  function clearTypeHold() {
+    window.clearTimeout(typeHold.current.timer)
+    typeHold.current.timer = 0
+    typeHold.current.armed = false
+  }
+
+  useEffect(() => () => window.clearTimeout(typeHold.current.timer), [])
 
   if (!draft) {
     return (
@@ -82,7 +100,12 @@ export function TreatmentEditor({ id }: { id?: string }) {
       toast.error("צריך שם לטיפול.")
       return
     }
-    saveTreatment({ ...treatment, name: treatment.name.trim() })
+    saveTreatment({
+      ...treatment,
+      name: treatment.name.trim(),
+      newClientPrice: treatment.price,
+      newClientDurationMin: treatment.durationMin,
+    })
     router.push("/treatments")
   }
 
@@ -116,21 +139,11 @@ export function TreatmentEditor({ id }: { id?: string }) {
             <Input value={draft.name} onChange={(event) => patch({ name: event.target.value })} />
           </Field>
           <div className="grid gap-3 md:grid-cols-2">
-            <Field label="מחיר לקוחה חוזרת">
+            <Field label="מחיר">
               <Input type="number" value={draft.price} onChange={(event) => patch({ price: Number(event.target.value) })} />
             </Field>
-            <Field label="זמן לקוחה חוזרת, בדקות">
+            <Field label="זמן הטיפול, בדקות">
               <Input type="number" value={draft.durationMin} onChange={(event) => patch({ durationMin: Number(event.target.value) })} />
-            </Field>
-            <Field label="מחיר לקוחה חדשה">
-              <Input type="number" value={draft.newClientPrice} onChange={(event) => patch({ newClientPrice: Number(event.target.value) })} />
-            </Field>
-            <Field label="זמן לקוחה חדשה, בדקות">
-              <Input
-                type="number"
-                value={draft.newClientDurationMin}
-                onChange={(event) => patch({ newClientDurationMin: Number(event.target.value) })}
-              />
             </Field>
             <Field label="מקדמה לשריון" hint="התשלום לא חוסם את התור.">
               <Input type="number" value={draft.depositAmount} onChange={(event) => patch({ depositAmount: Number(event.target.value) })} />
@@ -147,20 +160,6 @@ export function TreatmentEditor({ id }: { id?: string }) {
             </Field>
             <Field label="עד כמה שעות לפני נשמרת רק המקדמה">
               <Input type="number" value={draft.depositOnlyHours} onChange={(event) => patch({ depositOnlyHours: Number(event.target.value) })} />
-            </Field>
-            <Field label="עד כמה חודשים היא עדיין חוזרת" hint="גם אחרי זה, ועד טיפול חדש, נשארים מחיר וזמן של חוזרת.">
-              <Input
-                type="number"
-                value={draft.returningWithinMonths}
-                onChange={(event) => patch({ returningWithinMonths: Number(event.target.value) })}
-              />
-            </Field>
-            <Field label="אחרי כמה חודשים זה טיפול חדש" hint="מחיר וזמן של לקוחה חדשה.">
-              <Input
-                type="number"
-                value={draft.newClientAfterMonths}
-                onChange={(event) => patch({ newClientAfterMonths: Number(event.target.value) })}
-              />
             </Field>
           </div>
           <Field label="זמן התארגנות וחיטוי, בדקות" hint="נוסף אחרי הטיפול וחוסם את היומן עד שהוא נגמר.">
@@ -190,9 +189,58 @@ export function TreatmentEditor({ id }: { id?: string }) {
         </Section>
 
         <Section id="protocols" title="פרוטוקולים">
-          <Field label="סוג טיפול" hint="מיקרופיגמנטציה בטיפול ראשון דורשת סינון ותמונת גבות.">
+          <Field label="סוג טיפול" hint="מיקרופיגמנטציה בטיפול ראשון דורשת סינון ותמונת גבות. לחיצה ארוכה מוחקת את הטיפול.">
+            <div
+              className="select-none"
+              style={{ WebkitTouchCallout: "none" }}
+              onContextMenu={(event) => {
+                if (!id) return
+                event.preventDefault()
+                setTypeMenuOpen(false)
+                setDeleteOpen(true)
+              }}
+              onPointerDown={(event) => {
+                if (!id || (event.pointerType === "mouse" && event.button !== 0)) return
+                typeHold.current.armed = false
+                typeHold.current.x = event.clientX
+                typeHold.current.y = event.clientY
+                window.clearTimeout(typeHold.current.timer)
+                typeHold.current.timer = window.setTimeout(() => {
+                  typeHold.current.armed = true
+                  typeHold.current.suppress = true
+                  setTypeMenuOpen(false)
+                  setDeleteOpen(true)
+                }, 550)
+              }}
+              onPointerMove={(event) => {
+                if (typeHold.current.armed || !typeHold.current.timer) return
+                const dx = event.clientX - typeHold.current.x
+                const dy = event.clientY - typeHold.current.y
+                if (dx * dx + dy * dy > 64) clearTypeHold()
+              }}
+              onPointerUp={(event) => {
+                const armed = typeHold.current.armed
+                clearTypeHold()
+                if (!armed) return
+                typeHold.current.suppress = true
+                event.preventDefault()
+                event.stopPropagation()
+                window.setTimeout(() => {
+                  typeHold.current.suppress = false
+                }, 400)
+              }}
+              onPointerCancel={clearTypeHold}
+            >
             <Select
               value={draft.protocol}
+              open={typeMenuOpen}
+              onOpenChange={(next) => {
+                if (typeHold.current.armed || typeHold.current.suppress) {
+                  setTypeMenuOpen(false)
+                  return
+                }
+                setTypeMenuOpen(next)
+              }}
               onValueChange={(value) => {
                 const protocol = (value as ProtocolKind) || "regular"
                 const stillDefault =
@@ -210,13 +258,18 @@ export function TreatmentEditor({ id }: { id?: string }) {
               }}
             >
               <SelectTrigger className="w-full">
-                <SelectValue />
+                <SelectValue className="text-start">{(value) => protocolLabel(String(value ?? ""))}</SelectValue>
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="micropigmentation">מיקרופיגמנטציה</SelectItem>
-                <SelectItem value="regular">טיפול שוטף</SelectItem>
+                <SelectItem value="micropigmentation" label="מיקרופיגמנטציה">
+                  מיקרופיגמנטציה
+                </SelectItem>
+                <SelectItem value="regular" label="טיפול שוטף">
+                  טיפול שוטף
+                </SelectItem>
               </SelectContent>
             </Select>
+            </div>
           </Field>
           <label className="flex items-center justify-between gap-3 text-sm">
             חובה הצהרת בריאות לפני כל תור
@@ -252,15 +305,26 @@ export function TreatmentEditor({ id }: { id?: string }) {
           <Button
             type="button"
             variant="outline"
-            onClick={() => {
-              deleteTreatment(id)
-              router.push("/treatments")
-            }}
+            onClick={() => setDeleteOpen(true)}
           >
             מחיקת טיפול
           </Button>
         ) : null}
       </PageBody>
+      <ConfirmDeleteDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title="מחיקת טיפול"
+        description={`למחוק את ${treatment.name || "הטיפול"}?`}
+        confirmLabel="כן, מחקי"
+        onConfirm={() => {
+          if (!id) return
+          if (deleteTreatment(id)) {
+            setDeleteOpen(false)
+            router.push("/treatments")
+          }
+        }}
+      />
     </>
   )
 }

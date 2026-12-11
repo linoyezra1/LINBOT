@@ -2,24 +2,32 @@
 
 import Link from "next/link"
 import { Phone } from "lucide-react"
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { PageBody, PageHeader } from "@/components/app-shell"
 import { BookDialog } from "@/components/book-dialog"
 import { Field } from "@/components/field"
 import { Button, buttonVariants } from "@/components/ui/button"
+import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog"
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { uid } from "@/lib/format"
 import { useApp } from "@/lib/store"
+import type { Client } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
 export function ClientsView() {
-  const { data, saveClient } = useApp()
+  const { data, saveClient, deleteClient } = useApp()
   const [query, setQuery] = useState("")
   const [open, setOpen] = useState(false)
   const [bookFor, setBookFor] = useState<string>()
   const [name, setName] = useState("")
   const [phone, setPhone] = useState("")
+  const [pendingId, setPendingId] = useState<string | null>(null)
+  const [confirming, setConfirming] = useState(false)
+  const pending = data.clients.find((client) => client.id === pendingId)
+  const pendingAppointments = pending
+    ? data.appointments.filter((item) => item.clientId === pending.id && item.status !== "cancelled").length
+    : 0
   const clients = useMemo(() => {
     const q = query.trim()
     return data.clients
@@ -47,31 +55,7 @@ export function ClientsView() {
           {clients.map((client) => {
             const count = data.appointments.filter((item) => item.clientId === client.id && item.status !== "cancelled").length
             return (
-              <article key={client.id} className="flex items-center gap-3 rounded-xl bg-card p-3 ring-1 ring-foreground/10">
-                <Link href={`/clients/${client.id}`} className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">{client.name}</p>
-                  <p className="mt-1 text-[11px] text-muted-foreground">{count} תורים בתיק</p>
-                </Link>
-                <a
-                  href={whatsappHref(client.phone)}
-                  target="_blank"
-                  rel="noreferrer"
-                  aria-label={`וואטסאפ אל ${client.name}`}
-                  className={cn(buttonVariants({ variant: "outline", size: "icon" }), "text-[#128C7E]")}
-                >
-                  <WhatsAppIcon />
-                </a>
-                <a
-                  href={phoneHref(client.phone)}
-                  aria-label={`חיוג אל ${client.name}`}
-                  className={cn(buttonVariants({ variant: "outline", size: "icon" }))}
-                >
-                  <Phone className="size-4" />
-                </a>
-                <Button type="button" size="sm" variant="outline" onClick={() => setBookFor(client.id)}>
-                  תור
-                </Button>
-              </article>
+              <ClientRow key={client.id} client={client} count={count} onBook={() => setBookFor(client.id)} onDelete={() => setPendingId(client.id)} />
             )
           })}
           {clients.length === 0 ? <p className="text-sm text-muted-foreground">אין לקוחות שמתאימות לחיפוש.</p> : null}
@@ -106,12 +90,132 @@ export function ClientsView() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <ConfirmDeleteDialog
+        open={!!pending}
+        onOpenChange={(next) => {
+          if (!next && !confirming) setPendingId(null)
+        }}
+        title="מחיקת לקוחה"
+        description={pending ? `למחוק את ${pending.name}? יימחקו גם התורים, הגלריה והשיחה שלה.` : ""}
+        warning={pendingAppointments > 0 ? `יש לה ${pendingAppointments} תורים ביומן.` : null}
+        confirmLabel="כן, מחקי"
+        confirming={confirming}
+        onConfirm={async () => {
+          if (!pending) return
+          setConfirming(true)
+          try {
+            await deleteClient(pending.id)
+            setPendingId(null)
+          } finally {
+            setConfirming(false)
+          }
+        }}
+      />
       <BookDialog
         open={!!bookFor}
         onOpenChange={(next) => !next && setBookFor(undefined)}
         preset={bookFor ? { clientId: bookFor } : undefined}
       />
     </>
+  )
+}
+
+function ClientRow({ client, count, onBook, onDelete }: { client: Client; count: number; onBook: () => void; onDelete: () => void }) {
+  const timer = useRef<number | null>(null)
+  const point = useRef<{ x: number; y: number } | null>(null)
+  const armed = useRef(false)
+  const suppressClick = useRef(false)
+  const pointerKind = useRef("")
+  const [holding, setHolding] = useState(false)
+
+  function stopTimer() {
+    if (timer.current) window.clearTimeout(timer.current)
+    timer.current = null
+  }
+
+  function resetHold() {
+    stopTimer()
+    point.current = null
+    armed.current = false
+    setHolding(false)
+  }
+
+  useEffect(() => () => stopTimer(), [])
+
+  return (
+    <article
+      className={cn("flex items-center gap-3 rounded-xl bg-card p-3 ring-1 ring-foreground/10 select-none", holding && "bg-muted")}
+      style={{ WebkitTouchCallout: "none" }}
+      onContextMenu={(event) => {
+        if ((event.target as HTMLElement).closest("[data-client-action]")) return
+        event.preventDefault()
+        if (pointerKind.current === "touch") return
+        suppressClick.current = true
+        onDelete()
+      }}
+      onPointerDown={(event) => {
+        pointerKind.current = event.pointerType
+        if (event.pointerType === "mouse" && event.button !== 0) return
+        if ((event.target as HTMLElement).closest("[data-client-action]")) return
+        armed.current = false
+        point.current = { x: event.clientX, y: event.clientY }
+        setHolding(true)
+        stopTimer()
+        timer.current = window.setTimeout(() => {
+          armed.current = true
+        }, 550)
+      }}
+      onPointerMove={(event) => {
+        if (!point.current) return
+        const dx = event.clientX - point.current.x
+        const dy = event.clientY - point.current.y
+        if (dx * dx + dy * dy > 64) resetHold()
+      }}
+      onPointerUp={(event) => {
+        if ((event.target as HTMLElement).closest("[data-client-action]")) {
+          resetHold()
+          return
+        }
+        const open = armed.current
+        resetHold()
+        if (!open) return
+        suppressClick.current = true
+        onDelete()
+      }}
+      onPointerCancel={resetHold}
+      onClickCapture={(event) => {
+        if (!suppressClick.current) return
+        event.preventDefault()
+        event.stopPropagation()
+        suppressClick.current = false
+      }}
+    >
+      <Link href={`/clients/${client.id}`} className="min-w-0 flex-1">
+        <p className="truncate text-sm font-medium">{client.name}</p>
+        <p className="mt-1 text-[11px] text-muted-foreground">{count} תורים בתיק</p>
+      </Link>
+      <a
+        data-client-action
+        href={whatsappHref(client.phone)}
+        target="_blank"
+        rel="noreferrer"
+        aria-label={`וואטסאפ אל ${client.name}`}
+        className={cn(buttonVariants({ variant: "outline", size: "icon" }), "text-[#128C7E]")}
+      >
+        <WhatsAppIcon />
+      </a>
+      <a
+        data-client-action
+        href={phoneHref(client.phone)}
+        aria-label={`חיוג אל ${client.name}`}
+        className={cn(buttonVariants({ variant: "outline", size: "icon" }))}
+      >
+        <Phone className="size-4" />
+      </a>
+      <Button data-client-action type="button" size="sm" variant="outline" onClick={onBook}>
+        תור
+      </Button>
+    </article>
   )
 }
 

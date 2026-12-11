@@ -3,7 +3,7 @@
 import Link from "next/link"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
-import { ArrowRight, Play } from "lucide-react"
+import { ArrowRight, Check, Play } from "lucide-react"
 import { PageBody, PageHeader } from "@/components/app-shell"
 import { MEDIA_TONES, StatusBadge } from "@/components/badges"
 import { BookDialog } from "@/components/book-dialog"
@@ -11,14 +11,15 @@ import { SocialIcon } from "@/components/social-icons"
 import { Field } from "@/components/field"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { ConfirmDeleteDialog } from "@/components/ui/confirm-delete-dialog"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { DAY_NAMES, formatDateOnly, formatMoney, formatTime, formatWhen, startOfDay } from "@/lib/format"
 import { balanceDue, paymentLabel, treatmentOf } from "@/lib/rules"
 import { useApp } from "@/lib/store"
-import type { AppData, Appointment, MediaItem, SocialPlatform } from "@/lib/types"
+import type { AppData, Appointment, MediaItem, SocialPlatform, SocialPost } from "@/lib/types"
 import { receiptLabel, requestReceipt } from "@/lib/smartbee/browser"
 import { isPublicMediaUrl, uploadPublicMedia } from "@/lib/upload-media"
 import { cn } from "@/lib/utils"
@@ -34,11 +35,14 @@ const PHASES: Record<MediaItem["phase"], string> = {
 }
 
 export function ClientFileView({ id }: { id: string }) {
-  const { data, saveClient, addMedia, updateMedia, publish, issueInvoice, markPaid } = useApp()
+  const { data, saveClient, addMedia, updateMedia, deleteMedia, publish, issueInvoice, markPaid, setAppointmentPrice } = useApp()
   const client = data.clients.find((item) => item.id === id)
   const [bookOpen, setBookOpen] = useState(false)
   const [publishOpen, setPublishOpen] = useState(false)
   const [publishMediaId, setPublishMediaId] = useState<string | null>(null)
+  const [acknowledgedId, setAcknowledgedId] = useState<string | null>(null)
+  const [republishId, setRepublishId] = useState<string | null>(null)
+  const [deleteId, setDeleteId] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const [phase, setPhase] = useState<MediaItem["phase"]>("after")
   const [treatmentId, setTreatmentId] = useState("")
@@ -65,6 +69,20 @@ export function ClientFileView({ id }: { id: string }) {
   const uploadTreatmentId = treatmentId || appointments[0]?.treatmentId || data.treatments.find((item) => item.active)?.id || ""
   const declarations = data.declarations.filter((item) => item.clientId === client.id)
   const posts = data.posts.filter((item) => item.clientId === client.id)
+  const republish = media.find((item) => item.id === republishId) ?? null
+  const deleteItem = media.find((item) => item.id === deleteId) ?? null
+  function openPublish(itemId: string, acknowledged = false) {
+    setAcknowledgedId(acknowledged ? itemId : null)
+    setPublishMediaId(itemId)
+    setPublishOpen(true)
+  }
+  function requestPublish(item: MediaItem) {
+    if (publishedPlatforms(posts, item.id).length) {
+      setRepublishId(item.id)
+      return
+    }
+    openPublish(item.id)
+  }
 
   async function onFile(file: File | undefined) {
     if (!file || !client) return
@@ -152,8 +170,15 @@ export function ClientFileView({ id }: { id: string }) {
                   <p className="text-sm font-medium">{treatment?.name}</p>
                   <p className="text-xs text-muted-foreground">{formatWhen(appointment.start)}</p>
                   <p className="mt-2 text-sm">
-                    {formatMoney(appointment.price)} · מקדמה {formatMoney(appointment.depositDue)} · יתרה {formatMoney(balanceDue(appointment))}
+                    מקדמה {formatMoney(appointment.depositDue)} · יתרה {formatMoney(balanceDue(appointment))}
                   </p>
+                  <Field label="מחיר לתור הזה">
+                    <Input
+                      type="number"
+                      value={appointment.price}
+                      onChange={(event) => setAppointmentPrice(appointment.id, Number(event.target.value))}
+                    />
+                  </Field>
                   <p className="text-xs text-muted-foreground">{paymentLabel(appointment)}</p>
                   <div className="mt-3 flex flex-wrap gap-2">
                     <Button type="button" size="sm" variant="outline" onClick={() => markPaid(appointment.id, "deposit", !appointment.depositPaid)}>
@@ -199,8 +224,9 @@ export function ClientFileView({ id }: { id: string }) {
                 type="button"
                 className="mt-6"
                 onClick={() => {
-                  setPublishMediaId(media[0]?.id ?? null)
-                  setPublishOpen(true)
+                  const first = media[0]
+                  if (!first) return
+                  requestPublish(first)
                 }}
                 disabled={media.length === 0}
               >
@@ -260,10 +286,9 @@ export function ClientFileView({ id }: { id: string }) {
                     <GalleryCard
                       key={item.id}
                       item={item}
-                      onOpen={() => {
-                        setPublishMediaId(item.id)
-                        setPublishOpen(true)
-                      }}
+                      published={publishedPlatforms(posts, item.id)}
+                      onOpen={() => requestPublish(item)}
+                      onDelete={() => setDeleteId(item.id)}
                       onPortfolio={(checked) =>
                         updateMedia(item.id, {
                           inPortfolio: checked,
@@ -299,12 +324,43 @@ export function ClientFileView({ id }: { id: string }) {
         open={publishOpen}
         media={media}
         mediaId={publishMediaId}
+        posts={posts}
+        acknowledgedId={acknowledgedId}
         clientId={client.id}
         tenantId={data.settings.tenantId || "clinic-lin"}
-        clinicName={data.settings.businessName}
-        onClose={() => setPublishOpen(false)}
+        onClose={() => {
+          setPublishOpen(false)
+          setAcknowledgedId(null)
+        }}
         onSelect={setPublishMediaId}
         publish={publish}
+      />
+      <RepublishDialog
+        open={!!republish}
+        kind={republish?.kind || "image"}
+        platforms={republish ? publishedPlatforms(posts, republish.id) : []}
+        onCancel={() => setRepublishId(null)}
+        onConfirm={() => {
+          if (!republish) return
+          const id = republish.id
+          setRepublishId(null)
+          openPublish(id, true)
+        }}
+      />
+      <ConfirmDeleteDialog
+        open={!!deleteItem}
+        onOpenChange={(next) => {
+          if (!next) setDeleteId(null)
+        }}
+        title="מחיקה מהגלריה"
+        description={deleteItem?.kind === "video" ? "למחוק את הסרטון מהגלריה?" : "למחוק את התמונה מהגלריה?"}
+        warning={deleteItem?.inPortfolio ? "היא גם תצא מתיק העבודות." : null}
+        confirmLabel="כן, מחקי"
+        onConfirm={() => {
+          if (!deleteItem) return
+          deleteMedia(deleteItem.id)
+          setDeleteId(null)
+        }}
       />
     </>
   )
@@ -367,24 +423,104 @@ function galleryGroups(data: AppData, clientId: string) {
 
 function GalleryCard({
   item,
+  published,
   onOpen,
+  onDelete,
   onPortfolio,
   onTitle,
 }: {
   item: MediaItem
+  published: SocialPlatform[]
   onOpen: () => void
+  onDelete: () => void
   onPortfolio: (checked: boolean) => void
   onTitle: (title: string) => void
 }) {
+  const timer = useRef<number | null>(null)
+  const point = useRef<{ x: number; y: number } | null>(null)
+  const armed = useRef(false)
+  const suppressClick = useRef(false)
+  const [holding, setHolding] = useState(false)
+
+  function stopTimer() {
+    if (timer.current) window.clearTimeout(timer.current)
+    timer.current = null
+  }
+  function resetHold() {
+    stopTimer()
+    point.current = null
+    armed.current = false
+    setHolding(false)
+  }
+  useEffect(() => () => stopTimer(), [])
+
   return (
-    <div className="overflow-hidden rounded-xl ring-1 ring-foreground/10">
-      <button type="button" onClick={onOpen} className="block w-full text-start">
+    <div className={cn("overflow-hidden rounded-xl ring-1 ring-foreground/10", holding && "ring-destructive")}>
+      <button
+        type="button"
+        className="block w-full text-start select-none"
+        style={{ WebkitTouchCallout: "none" }}
+        onContextMenu={(event) => {
+          event.preventDefault()
+          suppressClick.current = true
+          onDelete()
+        }}
+        onPointerDown={(event) => {
+          if (event.pointerType === "mouse" && event.button !== 0) return
+          armed.current = false
+          point.current = { x: event.clientX, y: event.clientY }
+          setHolding(true)
+          stopTimer()
+          timer.current = window.setTimeout(() => {
+            armed.current = true
+          }, 550)
+        }}
+        onPointerMove={(event) => {
+          if (!point.current) return
+          const dx = event.clientX - point.current.x
+          const dy = event.clientY - point.current.y
+          if (dx * dx + dy * dy > 64) resetHold()
+        }}
+        onPointerUp={() => {
+          const remove = armed.current
+          resetHold()
+          if (!remove) return
+          suppressClick.current = true
+          onDelete()
+        }}
+        onPointerCancel={resetHold}
+        onClick={() => {
+          if (suppressClick.current) {
+            suppressClick.current = false
+            return
+          }
+          onOpen()
+        }}
+      >
         <Tile item={item} />
       </button>
       <div className="space-y-2 px-2 py-2">
         <p className="text-[11px]">
           {PHASES[item.phase]} · {item.kind === "video" ? "סרטון" : "תמונה"}
         </p>
+        {published.length > 0 ? (
+          <p className="flex items-center gap-1" aria-label="פורסם ברשתות">
+            {published.map((platform) => (
+              <SocialIcon key={platform} platform={platform} className="size-4" />
+            ))}
+          </p>
+        ) : null}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={onOpen}>
+            פרסום
+          </Button>
+          {published.length > 0 ? (
+            <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-success">
+              <Check className="size-3.5" />
+              פורסם
+            </span>
+          ) : null}
+        </div>
         {item.kind === "image" ? (
           <>
             <label className="flex items-center gap-2 text-xs">
@@ -429,9 +565,10 @@ function PublishDialog({
   open,
   media,
   mediaId,
+  posts,
+  acknowledgedId,
   clientId,
   tenantId,
-  clinicName,
   onClose,
   onSelect,
   publish,
@@ -439,9 +576,10 @@ function PublishDialog({
   open: boolean
   media: MediaItem[]
   mediaId: string | null
+  posts: SocialPost[]
+  acknowledgedId: string | null
   clientId: string
   tenantId: string
-  clinicName: string
   onClose: () => void
   onSelect: (id: string) => void
   publish: (input: { clientId: string; mediaId: string; caption: string; platforms: SocialPlatform[] }) => boolean
@@ -450,23 +588,30 @@ function PublishDialog({
   const video = selected?.kind === "video"
   const [caption, setCaption] = useState(DEFAULT_POST_CAPTION)
   useEffect(() => {
-    if (open) setCaption(DEFAULT_POST_CAPTION)
+    if (!open) return
+    setCaption(DEFAULT_POST_CAPTION)
+    setPlatforms(["instagram", "facebook", "tiktok"])
   }, [open])
-  const [platforms, setPlatforms] = useState<SocialPlatform[]>(["instagram"])
+  const [platforms, setPlatforms] = useState<SocialPlatform[]>(["instagram", "facebook", "tiktok"])
   const [sending, setSending] = useState(false)
+  const [confirmPlatforms, setConfirmPlatforms] = useState<SocialPlatform[] | null>(null)
+  const pendingChosen = useRef<SocialPlatform[] | null>(null)
+  const already = selected ? publishedPlatforms(posts, selected.id) : []
   function toggle(platform: SocialPlatform, checked: boolean) {
-    if (platform === "tiktok" && !video) return
     setPlatforms((current) => (checked ? [...new Set([...current, platform])] : current.filter((item) => item !== platform)))
   }
   function choose(item: MediaItem) {
     onSelect(item.id)
-    if (item.kind !== "video") setPlatforms((current) => current.filter((platform) => platform !== "tiktok"))
   }
-  async function connectedPlatforms() {
-    const query = new URLSearchParams({ tenantId, name: clinicName })
-    const response = await fetch(`/api/social/accounts?${query}`)
-    const body = (await response.json()) as { accounts?: { platform: SocialPlatform; connected: boolean }[] }
-    return (body.accounts || []).filter((item) => item.connected).map((item) => item.platform)
+  function beginSend(nextPlatforms: SocialPlatform[]) {
+    if (!selected) return
+    const overlap = publishedPlatforms(posts, selected.id).filter((platform) => nextPlatforms.includes(platform))
+    if (overlap.length && selected.id !== acknowledgedId) {
+      pendingChosen.current = nextPlatforms
+      setConfirmPlatforms(overlap)
+      return
+    }
+    void send(nextPlatforms)
   }
   async function send(nextPlatforms: SocialPlatform[]) {
     if (!selected) return
@@ -476,7 +621,7 @@ function PublishDialog({
     }
     const chosen = selected.kind === "video" ? nextPlatforms : nextPlatforms.filter((item) => item !== "tiktok")
     if (chosen.length === 0) {
-      toast.error("בחרי לפחות רשת אחת.")
+      toast.error(selected.kind === "video" ? "בחרי לפחות רשת אחת." : "לתמונה צריך אינסטגרם או פייסבוק. טיקטוק מקבל סרטון.")
       return
     }
     setSending(true)
@@ -521,6 +666,7 @@ function PublishDialog({
     }
   }
   return (
+    <>
     <Dialog
       open={open}
       onOpenChange={(next) => {
@@ -555,34 +701,93 @@ function PublishDialog({
             <PlatformRow platform="facebook" checked={platforms.includes("facebook")} onChange={(checked) => toggle("facebook", checked)} />
             <PlatformRow
               platform="tiktok"
-              checked={video && platforms.includes("tiktok")}
-              disabled={!video}
+              checked={platforms.includes("tiktok")}
               onChange={(checked) => toggle("tiktok", checked)}
-              hint={video ? (isPublicMediaUrl(selected?.src) ? "הסרטון יישלח מהקישור הציבורי." : "העלי את הסרטון שוב כדי לקבל קישור ציבורי.") : "זמין עבור סרטונים בלבד"}
+              hint={video ? (isPublicMediaUrl(selected?.src) ? "הסרטון יישלח מהקישור הציבורי." : "העלי את הסרטון שוב כדי לקבל קישור ציבורי.") : "לתמונה אפשר להסיר את הסימון. טיקטוק מקבל סרטון."}
             />
           </div>
         </div>
         <DialogFooter>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={sending || !selected}
-            onClick={() => {
-              void connectedPlatforms().then((connected) => {
-                const next = connected.length ? connected : (["instagram", "facebook", "tiktok"] as SocialPlatform[])
-                void send(next)
-              })
-            }}
-          >
-            פרסום לכל המחוברות
-          </Button>
-          <Button type="button" disabled={sending || !selected} onClick={() => void send(platforms)}>
+          {already.length ? (
+            <span className="inline-flex items-center gap-0.5 text-sm font-medium text-success">
+              <Check className="size-4" />
+              פורסם
+            </span>
+          ) : null}
+          <Button type="button" disabled={sending || !selected} onClick={() => beginSend(platforms)}>
             פרסום
           </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    <RepublishDialog
+      open={!!confirmPlatforms}
+      kind={selected?.kind || "image"}
+      platforms={confirmPlatforms || []}
+      onCancel={() => {
+        pendingChosen.current = null
+        setConfirmPlatforms(null)
+      }}
+      onConfirm={() => {
+        const chosen = pendingChosen.current
+        pendingChosen.current = null
+        setConfirmPlatforms(null)
+        if (chosen) void send(chosen)
+      }}
+    />
+    </>
   )
+}
+
+function RepublishDialog({
+  open,
+  kind,
+  platforms,
+  onCancel,
+  onConfirm,
+}: {
+  open: boolean
+  kind: MediaItem["kind"]
+  platforms: SocialPlatform[]
+  onCancel: () => void
+  onConfirm: () => void
+}) {
+  const noun = kind === "video" ? "סרטון זה כבר פורסם" : "תמונה זו כבר פורסמה"
+  return (
+    <Dialog open={open} onOpenChange={(next) => !next && onCancel()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>פרסום חוזר</DialogTitle>
+          <DialogDescription>
+            {noun} {inNetworks(platforms)}. האם לפרסם שוב?
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={onCancel}>
+            ביטול
+          </Button>
+          <Button type="button" onClick={onConfirm}>
+            פרסום שוב
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function publishedPlatforms(posts: SocialPost[], mediaId: string) {
+  const found = new Set<SocialPlatform>()
+  for (const post of posts) {
+    if (post.mediaId !== mediaId) continue
+    for (const platform of post.platforms) found.add(platform)
+  }
+  return (["instagram", "facebook", "tiktok"] as SocialPlatform[]).filter((platform) => found.has(platform))
+}
+
+function inNetworks(platforms: SocialPlatform[]) {
+  const names = platforms.map((platform) => (platform === "instagram" ? "באינסטגרם" : platform === "facebook" ? "בפייסבוק" : "בטיקטוק"))
+  if (names.length <= 1) return names[0] || ""
+  return `${names.slice(0, -1).join(", ")} ו${names[names.length - 1]}`
 }
 
 function PlatformRow({
