@@ -29,7 +29,7 @@ import type {
   Treatment,
 } from "@/lib/types"
 import { uid } from "@/lib/format"
-import { cancellationFeeTextOf } from "@/lib/treatment-policy"
+import { cancellationFeeTextOf, protocolFieldsFromGlobal } from "@/lib/treatment-policy"
 import { publishAppointment, publishCatalog, publishPortfolio } from "@/lib/whatsapp/publish-client"
 
 const KEY = "linbot-clinic-v1"
@@ -62,6 +62,18 @@ function withTreatmentPolicy(data: AppData): AppData {
       depositOnlyHours: numberOr(item.depositOnlyHours, legacy.depositOnlyHours, 3),
       returningWithinMonths: numberOr(item.returningWithinMonths, legacy.returningWithinMonths, 12),
       newClientAfterMonths: numberOr(item.newClientAfterMonths, legacy.newClientAfterMonths, 14),
+      touchupGapDays: numberOr(item.touchupGapDays, data.settings.microGapDays, 30),
+      retentionDays: numberOr(item.retentionDays, data.settings.regularRetentionDays, 21),
+      retentionMonths: numberOr(item.retentionMonths, data.settings.microRetentionMonths, 11),
+      sendHealingStages:
+        typeof item.sendHealingStages === "boolean"
+          ? item.sendHealingStages
+          : item.protocol === "micropigmentation" && data.settings.sendHealingStages !== false,
+      sendAftercare:
+        typeof item.sendAftercare === "boolean"
+          ? item.sendAftercare
+          : item.protocol !== "micropigmentation" || data.settings.sendAftercareMicro !== false,
+      ...protocolFieldsFromGlobal(item.protocol, data.protocols, item),
     })),
   }
 }
@@ -133,8 +145,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (!parsed.settings.tenantId) parsed.settings.tenantId = "clinic-lin"
       if (!parsed.settings.portfolioUrl) parsed.settings.portfolioUrl = ""
       if (!parsed.settings.businessNumber) parsed.settings.businessNumber = ""
+      if (!parsed.settings.siteSlug) parsed.settings.siteSlug = parsed.settings.tenantId || "clinic-lin"
+      if (!parsed.settings.address) parsed.settings.address = ""
+      if (!parsed.settings.publicPhone) parsed.settings.publicPhone = ""
+      if (!parsed.settings.instagramUrl) parsed.settings.instagramUrl = ""
+      if (!parsed.settings.tiktokUrl) parsed.settings.tiktokUrl = ""
+      if (!parsed.settings.coverUrl) parsed.settings.coverUrl = ""
+      if (!parsed.settings.logoUrl) parsed.settings.logoUrl = ""
       parsed.media = (parsed.media || []).map((item) => ({
         ...item,
+        treatmentId:
+          item.treatmentId || parsed.appointments.find((appointment) => appointment.id === item.appointmentId)?.treatmentId,
         inPortfolio: Boolean(item.inPortfolio),
         portfolioTitle: item.portfolioTitle || item.label || "",
       }))

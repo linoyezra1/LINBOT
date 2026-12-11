@@ -13,13 +13,13 @@ import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { DAY_NAMES, uid } from "@/lib/format"
 import { useApp } from "@/lib/store"
-import { publishBusinessNumber } from "@/lib/whatsapp/publish-client"
+import { publishClinicProfile } from "@/lib/whatsapp/publish-client"
 import { uploadPublicMedia } from "@/lib/upload-media"
 import type { Member, Settings, Staff } from "@/lib/types"
 
 export function SettingsView() {
   const router = useRouter()
-  const { data, saveSettings, saveStaff, deleteStaff, saveMember, deleteMember, resetDemo, updateMedia, addMedia } = useApp()
+  const { data, saveSettings, saveStaff, deleteStaff, saveMember, deleteMember } = useApp()
   const [settings, setSettings] = useState<Settings>(data.settings)
   const patch = (partial: Partial<Settings>) => setSettings((current) => ({ ...current, ...partial }))
 
@@ -37,7 +37,9 @@ export function SettingsView() {
             type="button"
             onClick={() => {
               saveSettings(settings)
-              void publishBusinessNumber(settings).finally(() => router.refresh())
+              void publishClinicProfile(settings)
+                .then(() => router.refresh())
+                .catch((error: unknown) => toast.error(error instanceof Error ? error.message : "שמירת האתר נכשלה"))
             }}
           >
             שמירה
@@ -45,11 +47,6 @@ export function SettingsView() {
         }
       />
       <PageBody>
-        <section className="space-y-2 rounded-xl bg-primary/10 p-4 text-sm text-foreground">
-          <p className="font-medium">שלושה פרטים שנשארים לאישור מול הקליניקה</p>
-          <p>ספק הסליקה והחשבוניות, הנוסח הסופי של שלושת הפרוטוקולים, ושעות הפעילות של שני היומנים. כולם ניתנים לעריכה כאן ובמסך הפרוטוקולים, עם ברירות מחדל שאפשר לעבוד איתן.</p>
-        </section>
-
         <Card title="העסק">
           <Field label="שם העסק">
             <Input value={settings.businessName} onChange={(event) => patch({ businessName: event.target.value })} />
@@ -68,11 +65,22 @@ export function SettingsView() {
           <Field label="קישור לתיק עבודות" hint="אינסטגרם או גלריה. נשלח יחד עם התמונות שסומנו.">
             <Input value={settings.portfolioUrl} onChange={(event) => patch({ portfolioUrl: event.target.value })} dir="ltr" className="text-left" placeholder="https://" />
           </Field>
-        </Card>
-
-        <Card title="תיק עבודות לוואטסאפ">
-          <p className="text-xs text-muted-foreground">כל תמונה מסומנת נשלחת ללקוחה עם הכותרת שכותבים כאן, למשל מיקרובליידינג אחרי או הרמת ריסים.</p>
-          <Field label="הוספת תמונה">
+          <Field label="כתובת" hint="מופיעה באתר האישי ומשמשת לניווט ב-Waze.">
+            <Input value={settings.address} onChange={(event) => patch({ address: event.target.value })} placeholder="הרב נריה 17, ראשון לציון" />
+          </Field>
+          <Field label="טלפון באתר">
+            <Input value={settings.publicPhone} onChange={(event) => patch({ publicPhone: event.target.value })} dir="ltr" className="text-left" placeholder="05xxxxxxxx" />
+          </Field>
+          <Field label="כתובת האתר" hint="האתר ייפתח בנתיב /p/הכתובת אחרי שמירה.">
+            <Input value={settings.siteSlug} onChange={(event) => patch({ siteSlug: event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "") })} dir="ltr" className="text-left" placeholder="ortal" />
+          </Field>
+          <Field label="אינסטגרם">
+            <Input value={settings.instagramUrl} onChange={(event) => patch({ instagramUrl: event.target.value })} dir="ltr" className="text-left" placeholder="https://instagram.com/..." />
+          </Field>
+          <Field label="טיקטוק">
+            <Input value={settings.tiktokUrl} onChange={(event) => patch({ tiktokUrl: event.target.value })} dir="ltr" className="text-left" placeholder="https://www.tiktok.com/..." />
+          </Field>
+          <Field label="תמונת נושא">
             <Input
               type="file"
               accept="image/*"
@@ -80,51 +88,29 @@ export function SettingsView() {
                 const file = event.target.files?.[0]
                 event.target.value = ""
                 if (!file) return
-                const title = file.name.replace(/\.[^.]+$/, "")
                 void uploadPublicMedia(file)
-                  .then((uploaded) => {
-                    addMedia({
-                      clientId: "",
-                      kind: "image",
-                      phase: "other",
-                      label: title,
-                      tone: data.media.length % 6,
-                      src: uploaded.url,
-                      inPortfolio: true,
-                      portfolioTitle: title,
-                    })
-                  })
-                  .catch((error: unknown) => {
-                    toast.error(error instanceof Error ? error.message : "ההעלאה נכשלה")
-                  })
+                  .then((uploaded) => patch({ coverUrl: uploaded.url }))
+                  .catch((error: unknown) => toast.error(error instanceof Error ? error.message : "ההעלאה נכשלה"))
               }}
             />
           </Field>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {data.media.filter((item) => item.kind === "image").map((item) => (
-              <div key={item.id} className="space-y-2 rounded-lg border border-border p-3">
-                {item.src ? (
-                  <img src={item.src} alt={item.portfolioTitle || item.label} className="h-28 w-full rounded-md object-cover" />
-                ) : (
-                  <div className="flex h-28 items-center justify-center rounded-md bg-muted text-xs text-muted-foreground">בלי קובץ תמונה</div>
-                )}
-                <label className="flex items-center gap-2 text-sm">
-                  <Checkbox
-                    checked={item.inPortfolio}
-                    onCheckedChange={(checked) => updateMedia(item.id, { inPortfolio: checked === true })}
-                  />
-                  בתיק העבודות
-                </label>
-                <Field label="כותרת שתישלח עם התמונה">
-                  <Input
-                    value={item.portfolioTitle}
-                    onChange={(event) => updateMedia(item.id, { portfolioTitle: event.target.value })}
-                    placeholder="מיקרובליידינג אחרי"
-                  />
-                </Field>
-              </div>
-            ))}
-          </div>
+          <Field label="לוגו">
+            <Input
+              type="file"
+              accept="image/*"
+              onChange={(event) => {
+                const file = event.target.files?.[0]
+                event.target.value = ""
+                if (!file) return
+                void uploadPublicMedia(file)
+                  .then((uploaded) => patch({ logoUrl: uploaded.url }))
+                  .catch((error: unknown) => toast.error(error instanceof Error ? error.message : "ההעלאה נכשלה"))
+              }}
+            />
+          </Field>
+          <a href={`/p/${settings.siteSlug || settings.tenantId || "clinic-lin"}`} className="inline-block text-sm font-medium text-primary">
+            פתיחת האתר האישי
+          </a>
         </Card>
 
         <Card title="תזכורות, יחסית למועד התור">
@@ -138,17 +124,8 @@ export function SettingsView() {
             <Field label="שעות לפני — תזכורת אחרונה ותשלום">
               <Input type="number" value={settings.clientReminderHoursBefore} onChange={(event) => patch({ clientReminderHoursBefore: Number(event.target.value) })} />
             </Field>
-            <Field label="שעות אחרי הסיום — הנחיות אחרי הטיפול" hint="0 שולח את ההנחיות בשעת הסיום. שלבי ההחלמה תמיד יוצאים בשעת הסיום.">
+            <Field label="שעות אחרי הסיום — הנחיות אחרי הטיפול" hint="0 שולח את ההנחיות בשעת הסיום. שלבי ההחלמה, אם הטיפול שולח אותם, יוצאים בשעת הסיום.">
               <Input type="number" value={settings.aftercareHoursAfter} onChange={(event) => patch({ aftercareHoursAfter: Number(event.target.value) })} />
-            </Field>
-            <Field label="ימי שימור לטיפול שוטף">
-              <Input type="number" value={settings.regularRetentionDays} onChange={(event) => patch({ regularRetentionDays: Number(event.target.value) })} />
-            </Field>
-            <Field label="חודשי שימור למיקרופיגמנטציה">
-              <Input type="number" value={settings.microRetentionMonths} onChange={(event) => patch({ microRetentionMonths: Number(event.target.value) })} />
-            </Field>
-            <Field label="מינימום ימים בין טיפול ראשון לטאץ׳-אפ">
-              <Input type="number" value={settings.microGapDays} onChange={(event) => patch({ microGapDays: Number(event.target.value) })} />
             </Field>
             <Field label="שעות לפני — תזכורת לקוסמטיקאית">
               <Input type="number" value={settings.staffNotifyHoursBefore} onChange={(event) => patch({ staffNotifyHoursBefore: Number(event.target.value) })} />
@@ -156,16 +133,6 @@ export function SettingsView() {
           </div>
           <Toggle label="הודעה לקוסמטיקאית ברגע שנקבע תור" checked={settings.staffNotifyOnBook} onChange={(checked) => patch({ staffNotifyOnBook: checked })} />
           <Toggle label="תזכורת לקוסמטיקאית יום לפני" checked={settings.staffNotifyDayBefore} onChange={(checked) => patch({ staffNotifyDayBefore: checked })} />
-          <Toggle
-            label="שליחת שלבי החלמה בשעת סיום טיפול מיקרובליידינג"
-            checked={settings.sendHealingStages}
-            onChange={(checked) => patch({ sendHealingStages: checked })}
-          />
-          <Toggle
-            label="שליחת הנחיות לאחר טיפול מיקרובליידינג"
-            checked={settings.sendAftercareMicro}
-            onChange={(checked) => patch({ sendAftercareMicro: checked })}
-          />
         </Card>
 
         <Card title="הטבת יום הולדת">
@@ -276,10 +243,6 @@ export function SettingsView() {
             <Input value={settings.apiWhatsapp} onChange={(event) => patch({ apiWhatsapp: event.target.value })} dir="ltr" className="text-left" />
           </Field>
         </Card>
-
-        <Button type="button" variant="outline" onClick={resetDemo}>
-          איפוס נתוני הדגמה
-        </Button>
       </PageBody>
     </>
   )

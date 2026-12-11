@@ -600,20 +600,90 @@ export async function saveInquiry(input: { tenantId: string; clientId: string; b
   return prisma.clinicInquiry.create({ data: input })
 }
 
-export async function saveBusinessNumber(input: { tenantId: string; businessNumber: string }) {
+function siteSlugOf(value: string, tenantId: string) {
+  const cleaned = value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]/g, "")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "")
+  return (cleaned || tenantId || "clinic-lin").slice(0, 40)
+}
+
+export async function saveClinicProfile(input: {
+  tenantId: string
+  businessNumber: string
+  name: string
+  address: string
+  phone: string
+  instagramUrl: string
+  tiktokUrl: string
+  coverUrl: string
+  logoUrl: string
+  siteSlug: string
+}) {
   const tenantId = input.tenantId || "clinic-lin"
   const businessNumber = input.businessNumber.replace(/\D/g, "").slice(0, 9)
+  const siteSlug = siteSlugOf(input.siteSlug, tenantId)
+  const taken = await prisma.clinicProfile.findFirst({ where: { siteSlug, NOT: { tenantId } } })
+  if (taken) {
+    const error = new Error("הכתובת הזו כבר בשימוש אצל קליניקה אחרת.") as Error & { status?: number }
+    error.status = 409
+    throw error
+  }
   await prisma.clinicProfile.upsert({
     where: { tenantId },
     create: {
       tenantId,
-      name: "אורטל ביטון",
+      name: input.name || "אורטל ביטון",
       managerName: process.env.CLINIC_MANAGER_NAME || "אורטל",
       businessNumber,
+      address: input.address || "",
+      phone: input.phone || "",
+      instagramUrl: input.instagramUrl || "",
+      tiktokUrl: input.tiktokUrl || "",
+      coverUrl: input.coverUrl || "",
+      logoUrl: input.logoUrl || "",
+      siteSlug,
     },
-    update: { businessNumber },
+    update: {
+      name: input.name || "אורטל ביטון",
+      businessNumber,
+      address: input.address || "",
+      phone: input.phone || "",
+      instagramUrl: input.instagramUrl || "",
+      tiktokUrl: input.tiktokUrl || "",
+      coverUrl: input.coverUrl || "",
+      logoUrl: input.logoUrl || "",
+      siteSlug,
+    },
   })
-  return businessNumber
+  return { businessNumber, siteSlug }
+}
+
+export async function publicClinicSite(slug: string) {
+  const clinic = await prisma.clinicProfile.findFirst({
+    where: { OR: [{ siteSlug: slug }, { tenantId: slug }] },
+    include: { portfolio: { orderBy: { sort: "asc" } } },
+  })
+  if (!clinic) return null
+  return {
+    name: clinic.name || "אורטל ביטון",
+    address: clinic.address,
+    phone: clinic.phone,
+    instagramUrl: clinic.instagramUrl,
+    tiktokUrl: clinic.tiktokUrl,
+    coverUrl: clinic.coverUrl,
+    logoUrl: clinic.logoUrl,
+    slug: clinic.siteSlug || clinic.tenantId,
+    images: clinic.portfolio
+      .map((image) => ({
+        id: image.id,
+        title: image.title,
+        src: image.imageUrl && !image.dataBase64 ? image.imageUrl : image.dataBase64 ? `/api/portfolio/media/${image.id}` : "",
+      }))
+      .filter((image) => image.src),
+  }
 }
 
 export async function publicBusinessNumber(tenantId = "clinic-lin") {

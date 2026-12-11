@@ -14,6 +14,10 @@ export function DeclareView() {
   const appointmentId = search.get("appointment") ?? undefined
   const { data, signDeclaration } = useApp()
   const client = data.clients.find((item) => item.id === params.clientId)
+  const appointment = data.appointments.find((item) => item.id === appointmentId)
+  const treatment = data.treatments.find((item) => item.id === appointment?.treatmentId)
+  const declarationItems = treatment?.declarationItems?.length ? treatment.declarationItems : data.protocols.declarationItems
+  const declarationIntro = treatment?.declarationIntro || data.protocols.declarationIntro
   const existing = data.declarations.find((item) => item.clientId === params.clientId && item.appointmentId === appointmentId)
   const [fullName, setFullName] = useState(client?.name ?? "")
   const [phone, setPhone] = useState(client?.phone ?? "")
@@ -60,7 +64,7 @@ export function DeclareView() {
           birthDate,
           notes,
           signature,
-          answers: data.protocols.declarationItems.map((item) => ({
+          answers: declarationItems.map((item) => ({
             id: item.id,
             question: item.text,
             value: answers[item.id] ?? "no",
@@ -72,7 +76,7 @@ export function DeclareView() {
       <div>
         <p className="text-xs font-medium text-primary">{data.settings.businessName}</p>
         <h1 className="text-xl font-bold">הצהרת בריאות</h1>
-        <p className="mt-1 text-sm text-muted-foreground">{data.protocols.declarationIntro}</p>
+        <p className="mt-1 text-sm text-muted-foreground">{declarationIntro}</p>
       </div>
       <Field label="שם מלא">
         <Input value={fullName} onChange={(event) => setFullName(event.target.value)} required />
@@ -84,7 +88,7 @@ export function DeclareView() {
         <Input type="date" value={birthDate} onChange={(event) => setBirthDate(event.target.value)} required />
       </Field>
       <div className="space-y-3">
-        {data.protocols.declarationItems.map((item) => (
+        {declarationItems.map((item) => (
           <fieldset key={item.id} className="space-y-2">
             <legend className="text-sm">{item.text}</legend>
             <div className="flex gap-2">

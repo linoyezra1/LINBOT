@@ -17,6 +17,17 @@ export type Treatment = {
   returningWithinMonths: number
   newClientAfterMonths: number
   protocol: ProtocolKind
+  touchupGapDays: number
+  retentionDays: number
+  retentionMonths: number
+  sendHealingStages: boolean
+  sendAftercare: boolean
+  screening: ScreeningQuestion[]
+  screeningStopMessage: string
+  declarationIntro: string
+  declarationItems: DeclarationItem[]
+  healingMessage: string
+  aftercareMessage: string
   active: boolean
 }
 
@@ -79,6 +90,7 @@ export type MediaItem = {
   label: string
   tone: number
   src?: string
+  treatmentId?: string
   inPortfolio: boolean
   portfolioTitle: string
 }
@@ -179,6 +191,13 @@ export type Settings = {
   tenantId: string
   portfolioUrl: string
   businessNumber: string
+  siteSlug: string
+  address: string
+  publicPhone: string
+  instagramUrl: string
+  tiktokUrl: string
+  coverUrl: string
+  logoUrl: string
   clientReminderDaysBefore: number
   clientReminderHoursBeforeDay: number
   clientReminderHoursBefore: number
@@ -207,6 +226,13 @@ export type ScreeningQuestion = {
   id: string
   question: string
   blockingAnswer: "yes" | "no"
+}
+
+export type DeclarationItem = {
+  id: string
+  text: string
+  blocking: boolean
+  keywords: string
 }
 
 export type ProtocolContent = {

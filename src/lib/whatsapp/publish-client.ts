@@ -1,14 +1,26 @@
 import type { AppData } from "@/lib/types"
 
-export async function publishBusinessNumber(settings: AppData["settings"]) {
-  await fetch("/api/clinic/profile", {
+export async function publishClinicProfile(settings: AppData["settings"]) {
+  const response = await fetch("/api/clinic/profile", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       tenantId: settings.tenantId || "clinic-lin",
       businessNumber: settings.businessNumber || "",
+      name: settings.businessName || "",
+      address: settings.address || "",
+      phone: settings.publicPhone || "",
+      instagramUrl: settings.instagramUrl || "",
+      tiktokUrl: settings.tiktokUrl || "",
+      coverUrl: settings.coverUrl || "",
+      logoUrl: settings.logoUrl || "",
+      siteSlug: settings.siteSlug || settings.tenantId || "clinic-lin",
     }),
   })
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { error?: string } | null
+    throw new Error(body?.error || "שמירת האתר נכשלה")
+  }
 }
 
 export async function publishPortfolio(data: AppData) {

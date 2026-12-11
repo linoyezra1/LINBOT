@@ -1,5 +1,5 @@
-import { ProtocolsView } from "@/components/protocols-view"
+import { redirect } from "next/navigation"
 
 export default function Page() {
-  return <ProtocolsView />
+  redirect("/treatments")
 }

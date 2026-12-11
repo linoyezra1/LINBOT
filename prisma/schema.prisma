@@ -44,9 +44,15 @@ model ClinicProfile {
   managerName  String              @default("")
   managerPhone String              @default("")
   whatsappKey  String              @default("")
-  address      String              @default("")
+  address        String              @default("")
   portfolioUrl   String              @default("")
   businessNumber String              @default("")
+  siteSlug       String              @default("")
+  phone          String              @default("")
+  instagramUrl   String              @default("")
+  tiktokUrl      String              @default("")
+  coverUrl       String              @default("")
+  logoUrl        String              @default("")
   portfolio    ClinicPortfolioImage[]
   hoursJson    String              @default("[]")
   createdAt    DateTime            @default(now())
@@ -58,6 +64,7 @@ model ClinicProfile {
   inquiries    ClinicInquiry[]
 
   @@index([whatsappKey])
+  @@index([siteSlug])
 }
 
 model ClinicTreatment {

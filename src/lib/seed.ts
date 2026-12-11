@@ -1,5 +1,5 @@
-import type { AppData, DayHours } from "@/lib/types"
-import { defaultCancellationFeeText } from "@/lib/treatment-policy"
+import type { AppData, DayHours, ProtocolContent, ProtocolKind, Treatment } from "@/lib/types"
+import { defaultCancellationFeeText, protocolFieldsFromGlobal } from "@/lib/treatment-policy"
 import { addDays, addMonths, ymd } from "@/lib/format"
 
 function at(dayOffset: number, hours: number, minutes = 0) {
@@ -26,7 +26,7 @@ export function createSeed(): AppData {
   const birthdayValue = `1994-${String(birthday.getMonth() + 1).padStart(2, "0")}-${String(birthday.getDate()).padStart(2, "0")}`
   const now = new Date().toISOString()
 
-  return {
+  const data = {
     version: 4,
     activeThreadClientId: "c-ortal",
     sentReminderIds: [],
@@ -37,6 +37,13 @@ export function createSeed(): AppData {
       tenantId: "clinic-lin",
       portfolioUrl: "",
       businessNumber: "",
+      siteSlug: "clinic-lin",
+      address: "",
+      publicPhone: "",
+      instagramUrl: "",
+      tiktokUrl: "",
+      coverUrl: "",
+      logoUrl: "",
       clientReminderDaysBefore: 7,
       clientReminderHoursBeforeDay: 24,
       clientReminderHoursBefore: 2,
@@ -96,13 +103,13 @@ export function createSeed(): AppData {
         "לאחר טיפול מיקרובליידינג-\n• אין לשפשף את הגבות בזמן תהליך ההחלמה! שפשוף המקום עלול לגרום לצבע להימרח מתחת לעור ולנזק לא רצוי!\n• אין לקלף או לגרד את הגבה בשום מקרה. במידה והגבות מגרדות, יש למרוח משחת בפנטן פלוס במשך שבוע, פעם ביום למרוח שכבה דקה על הגבות באמצעות קיסם אוזניים.\n• יש לשמור על סטריליות באזור הגבות, במקרה של הצטברות אבק/ לכלוך על האזור - יש להרטיב צמר גפן ומים פושרים ובטפיחות להסיר את הלכלוך.\n• אין להשתמש בתכשירים קוסמטיים- קרמים/איפור/מסיר איפור, באזור הגבות בזמן תהליך ההחלמה (כ-10 ימים).\n• אין להרטיב ולשפשף את הגבות בסבון במשך שבוע לפחות- לאחר שבוע לשטוף כרגיל עם סבון.\n• יש להימנע מלעשות כל פעילות ספורטיבית שעלולה לגרום לזיעה באזור הטיפול למשך שבוע.\n• אין להיחשף לשמש במשך שבועיים לפחות.\n\nהצבע לאחר החלמה יורד ב40-50% ומתבהר.\nבטיפול השני מחזקים את הצבע. במידה ומתפתחת רגישות יוצאת דופן לאחר כמה ימים מומלץ לפנות לרופא.\nאחרי הטיפול השני יש לשמור על ההנחיות.\nתוצאה סופית רק לאחר חודשיים מהטיפול השני.",
       aftercareRegular:
         "הנחיות קצרות אחרי הטיפול:\n• אחרי הרמת ריסים לא להרטיב את הריסים 24 שעות.\n• לא להיכנס לסאונה באותו יום.\nנשמח לראות אותך שוב.",
-    },
+    } as ProtocolContent,
     treatments: [
-      { id: "t-micro", name: "מיקרובליידינג", price: 1400, durationMin: 90, newClientPrice: 1800, newClientDurationMin: 150, bufferMin: 20, depositAmount: 200, noShowFee: 400, cancellationWindowHours: 72, cancellationFeeText: defaultCancellationFeeText(72, 400), requiresHealthDeclaration: true, depositOnlyHours: 3, returningWithinMonths: 12, newClientAfterMonths: 14, protocol: "micropigmentation", active: true },
-      { id: "t-combo", name: "שיטה משולבת", price: 1600, durationMin: 120, newClientPrice: 2000, newClientDurationMin: 180, bufferMin: 20, depositAmount: 200, noShowFee: 400, cancellationWindowHours: 72, cancellationFeeText: defaultCancellationFeeText(72, 400), requiresHealthDeclaration: true, depositOnlyHours: 3, returningWithinMonths: 12, newClientAfterMonths: 14, protocol: "micropigmentation", active: true },
-      { id: "t-powder", name: "פודרה", price: 1400, durationMin: 90, newClientPrice: 1700, newClientDurationMin: 150, bufferMin: 20, depositAmount: 200, noShowFee: 400, cancellationWindowHours: 72, cancellationFeeText: defaultCancellationFeeText(72, 400), requiresHealthDeclaration: true, depositOnlyHours: 3, returningWithinMonths: 12, newClientAfterMonths: 14, protocol: "micropigmentation", active: true },
-      { id: "t-brows", name: "עיצוב גבות", price: 90, durationMin: 30, newClientPrice: 120, newClientDurationMin: 40, bufferMin: 10, depositAmount: 50, noShowFee: 90, cancellationWindowHours: 24, cancellationFeeText: defaultCancellationFeeText(24, 90), requiresHealthDeclaration: false, depositOnlyHours: 3, returningWithinMonths: 3, newClientAfterMonths: 6, protocol: "regular", active: true },
-      { id: "t-lash", name: "הרמת ריסים", price: 180, durationMin: 45, newClientPrice: 220, newClientDurationMin: 60, bufferMin: 15, depositAmount: 50, noShowFee: 180, cancellationWindowHours: 24, cancellationFeeText: defaultCancellationFeeText(24, 180), requiresHealthDeclaration: false, depositOnlyHours: 3, returningWithinMonths: 3, newClientAfterMonths: 6, protocol: "regular", active: true },
+      { id: "t-micro", name: "מיקרובליידינג", price: 1400, durationMin: 90, newClientPrice: 1800, newClientDurationMin: 150, bufferMin: 20, depositAmount: 200, noShowFee: 400, cancellationWindowHours: 72, cancellationFeeText: defaultCancellationFeeText(72, 400), requiresHealthDeclaration: true, depositOnlyHours: 3, returningWithinMonths: 12, newClientAfterMonths: 14, protocol: "micropigmentation", touchupGapDays: 30, retentionDays: 21, retentionMonths: 11, sendHealingStages: true, sendAftercare: true, active: true },
+      { id: "t-combo", name: "שיטה משולבת", price: 1600, durationMin: 120, newClientPrice: 2000, newClientDurationMin: 180, bufferMin: 20, depositAmount: 200, noShowFee: 400, cancellationWindowHours: 72, cancellationFeeText: defaultCancellationFeeText(72, 400), requiresHealthDeclaration: true, depositOnlyHours: 3, returningWithinMonths: 12, newClientAfterMonths: 14, protocol: "micropigmentation", touchupGapDays: 30, retentionDays: 21, retentionMonths: 11, sendHealingStages: true, sendAftercare: true, active: true },
+      { id: "t-powder", name: "פודרה", price: 1400, durationMin: 90, newClientPrice: 1700, newClientDurationMin: 150, bufferMin: 20, depositAmount: 200, noShowFee: 400, cancellationWindowHours: 72, cancellationFeeText: defaultCancellationFeeText(72, 400), requiresHealthDeclaration: true, depositOnlyHours: 3, returningWithinMonths: 12, newClientAfterMonths: 14, protocol: "micropigmentation", touchupGapDays: 30, retentionDays: 21, retentionMonths: 11, sendHealingStages: true, sendAftercare: true, active: true },
+      { id: "t-brows", name: "עיצוב גבות", price: 90, durationMin: 30, newClientPrice: 120, newClientDurationMin: 40, bufferMin: 10, depositAmount: 50, noShowFee: 90, cancellationWindowHours: 24, cancellationFeeText: defaultCancellationFeeText(24, 90), requiresHealthDeclaration: false, depositOnlyHours: 3, returningWithinMonths: 3, newClientAfterMonths: 6, protocol: "regular", touchupGapDays: 30, retentionDays: 21, retentionMonths: 11, sendHealingStages: false, sendAftercare: true, active: true },
+      { id: "t-lash", name: "הרמת ריסים", price: 180, durationMin: 45, newClientPrice: 220, newClientDurationMin: 60, bufferMin: 15, depositAmount: 50, noShowFee: 180, cancellationWindowHours: 24, cancellationFeeText: defaultCancellationFeeText(24, 180), requiresHealthDeclaration: false, depositOnlyHours: 3, returningWithinMonths: 3, newClientAfterMonths: 6, protocol: "regular", touchupGapDays: 30, retentionDays: 21, retentionMonths: 11, sendHealingStages: false, sendAftercare: true, active: true },
     ],
     members: [
       { id: "m-lin", name: "לין", role: "admin" },
@@ -249,6 +256,14 @@ export function createSeed(): AppData {
       },
     ],
   }
+  return {
+    ...data,
+    treatments: data.treatments.map((item): Treatment => ({
+      ...item,
+      protocol: item.protocol as ProtocolKind,
+      ...protocolFieldsFromGlobal(item.protocol as ProtocolKind, data.protocols),
+    })),
+  } as AppData
 }
 
 function appt(

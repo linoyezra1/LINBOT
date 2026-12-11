@@ -70,14 +70,14 @@ export function microSeries(data: AppData, clientId: string, treatment: Treatmen
   if (
     lastCompleted &&
     lastCompleted.seriesIndex >= 2 &&
-    startOfDay(addMonths(new Date(lastCompleted.start), data.settings.microRetentionMonths)) <= startOfDay(now)
+    startOfDay(addMonths(new Date(lastCompleted.start), treatment.retentionMonths)) <= startOfDay(now)
   ) {
     return { nextIndex: 1, lastCompleted, renewal: true, asNew: false }
   }
   const nextIndex = completed.length + open.length + 1
   let earliest: Date | undefined
   if (nextIndex === 2 && lastCompleted) {
-    earliest = addDays(new Date(lastCompleted.start), data.settings.microGapDays)
+    earliest = addDays(new Date(lastCompleted.start), treatment.touchupGapDays)
   }
   return { nextIndex, lastCompleted, earliest, renewal: false, asNew: false }
 }
@@ -87,7 +87,7 @@ export function gapMessage(earliest: Date) {
     day: "numeric",
     month: "long",
   }).format(earliest)
-  return `לא ניתן לקבוע לפני שעבר חודש מהטיפול הראשון. המועד המוקדם ביותר הוא ${label}.`
+  return `לא ניתן לקבוע לפני שעבר הזמן מהטיפול הראשון. המועד המוקדם ביותר הוא ${label}.`
 }
 
 export function staffForTreatment(data: AppData, treatmentId: string) {
@@ -283,23 +283,14 @@ export function clientReminders(appointment: Appointment, data: AppData) {
     },
   ]
   const treatmentEnd = addMinutes(new Date(appointment.start), appointment.durationMin || treatment?.durationMin || 60)
-  if (
-    treatment?.protocol === "micropigmentation" &&
-    settings.sendHealingStages &&
-    data.protocols.healingStages.trim()
-  ) {
+  if (treatment?.sendHealingStages && treatment.healingMessage.trim()) {
     items.push({
       kind: "healing",
       at: treatmentEnd,
       label: "שלבי החלמה בשעת סיום הטיפול",
     })
   }
-  const aftercare =
-    treatment?.protocol === "micropigmentation"
-      ? settings.sendAftercareMicro
-        ? data.protocols.aftercareMicro
-        : ""
-      : data.protocols.aftercareRegular
+  const aftercare = treatment?.sendAftercare ? aftercareFor(data, treatment) : ""
   if (aftercare.trim()) {
     const aftercareAt = addMinutes(treatmentEnd, settings.aftercareHoursAfter * 60)
     items.push({
@@ -343,33 +334,29 @@ export function retentionItems(data: AppData, now = new Date()) {
     const completed = activeAppointments(data)
       .filter((item) => item.clientId === client.id && item.status === "completed")
       .sort((a, b) => a.start.localeCompare(b.start))
-    const lastRegular = [...completed]
-      .reverse()
-      .find((item) => treatmentOf(data, item.treatmentId)?.protocol === "regular")
-    if (lastRegular) {
-      items.push({
-        id: `regular-${lastRegular.id}`,
-        clientId: client.id,
-        due: addDays(new Date(lastRegular.start), data.settings.regularRetentionDays),
-        kind: "regular",
-        text: "עוד מעט עובר חודש, האם תרצי לקבוע תור חדש?",
-      })
-    }
-    const lastTouch = [...completed]
-      .reverse()
-      .find(
-        (item) =>
-          item.seriesIndex >= 2 &&
-          treatmentOf(data, item.treatmentId)?.protocol === "micropigmentation",
-      )
-    if (lastTouch) {
-      items.push({
-        id: `micro-${lastTouch.id}`,
-        clientId: client.id,
-        due: addMonths(new Date(lastTouch.start), data.settings.microRetentionMonths),
-        kind: "micro",
-        text: "הגיע הזמן לחידוש שנתי של המיקרופיגמנטציה.",
-      })
+    const lastByTreatment = new Map<string, (typeof completed)[number]>()
+    for (const visit of completed) lastByTreatment.set(visit.treatmentId, visit)
+    for (const [treatmentId, last] of lastByTreatment) {
+      const treatment = treatmentOf(data, treatmentId)
+      if (!treatment) continue
+      if (treatment.protocol === "regular" && treatment.retentionDays > 0) {
+        items.push({
+          id: `regular-${last.id}`,
+          clientId: client.id,
+          due: addDays(new Date(last.start), treatment.retentionDays),
+          kind: "regular",
+          text: `הגיע הזמן ל${treatment.name} נוסף.`,
+        })
+      }
+      if (treatment.protocol === "micropigmentation" && last.seriesIndex >= 2 && treatment.retentionMonths > 0) {
+        items.push({
+          id: `micro-${last.id}`,
+          clientId: client.id,
+          due: addMonths(new Date(last.start), treatment.retentionMonths),
+          kind: "micro",
+          text: `הגיע הזמן לחידוש של ${treatment.name}.`,
+        })
+      }
     }
   }
   const from = addDays(now, -2).getTime()
@@ -407,8 +394,6 @@ export function priceReply(data: AppData) {
   return `מחירון ${data.settings.businessName}:\n${lines.join("\n")}\n\nלתיאום תור כתבי את שם הטיפול.`
 }
 
-export function aftercareFor(data: AppData, treatment: Treatment) {
-  return treatment.protocol === "micropigmentation"
-    ? data.protocols.aftercareMicro
-    : data.protocols.aftercareRegular
+export function aftercareFor(_data: AppData, treatment: Treatment) {
+  return treatment.aftercareMessage
 }

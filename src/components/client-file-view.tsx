@@ -18,7 +18,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { DAY_NAMES, formatDateOnly, formatMoney, formatTime, formatWhen, startOfDay } from "@/lib/format"
 import { balanceDue, paymentLabel, treatmentOf } from "@/lib/rules"
 import { useApp } from "@/lib/store"
-import type { Appointment, MediaItem, SocialPlatform } from "@/lib/types"
+import type { AppData, Appointment, MediaItem, SocialPlatform } from "@/lib/types"
 import { isPublicMediaUrl, uploadPublicMedia } from "@/lib/upload-media"
 import { cn } from "@/lib/utils"
 
@@ -30,13 +30,14 @@ const PHASES: Record<MediaItem["phase"], string> = {
 }
 
 export function ClientFileView({ id }: { id: string }) {
-  const { data, saveClient, addMedia, publish, issueInvoice, markPaid } = useApp()
+  const { data, saveClient, addMedia, updateMedia, publish, issueInvoice, markPaid } = useApp()
   const client = data.clients.find((item) => item.id === id)
   const [bookOpen, setBookOpen] = useState(false)
   const [publishOpen, setPublishOpen] = useState(false)
   const [publishMediaId, setPublishMediaId] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const [phase, setPhase] = useState<MediaItem["phase"]>("after")
+  const [treatmentId, setTreatmentId] = useState("")
   const [uploading, setUploading] = useState(false)
 
   if (!client) {
@@ -56,6 +57,8 @@ export function ClientFileView({ id }: { id: string }) {
     .filter((item) => item.clientId === client.id)
     .sort((a, b) => b.start.localeCompare(a.start))
   const media = data.media.filter((item) => item.clientId === client.id)
+  const gallery = galleryGroups(data, client.id)
+  const uploadTreatmentId = treatmentId || appointments[0]?.treatmentId || data.treatments.find((item) => item.active)?.id || ""
   const declarations = data.declarations.filter((item) => item.clientId === client.id)
   const posts = data.posts.filter((item) => item.clientId === client.id)
 
@@ -72,6 +75,7 @@ export function ClientFileView({ id }: { id: string }) {
         label: video ? file.name : PHASES[phase],
         tone: media.length % 6,
         src: uploaded.url,
+        treatmentId: uploadTreatmentId || undefined,
         inPortfolio: false,
         portfolioTitle: video ? file.name.replace(/\.[^.]+$/, "") : PHASES[phase],
       })
@@ -180,6 +184,21 @@ export function ClientFileView({ id }: { id: string }) {
                   <SocialIcon platform="tiktok" className="size-4" />
                 </span>
               </Button>
+              <Field label="טיפול">
+                <select
+                  value={uploadTreatmentId}
+                  onChange={(event) => setTreatmentId(event.target.value)}
+                  className="h-8 rounded-lg border border-input bg-transparent px-2.5 text-sm"
+                >
+                  {data.treatments
+                    .filter((item) => item.active)
+                    .map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name}
+                      </option>
+                    ))}
+                </select>
+              </Field>
               <Field label="שיוך">
                 <select
                   value={phase}
@@ -205,25 +224,31 @@ export function ClientFileView({ id }: { id: string }) {
                 }}
               />
             </div>
-            <p className="text-xs text-muted-foreground">התמונה או הסרטון נשמרים בענן. השיתוף לטיקטוק ולרשתות משתמש בקישור הציבורי.</p>
-            <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-              {media.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setPublishMediaId(item.id)
-                    setPublishOpen(true)
-                  }}
-                  className="overflow-hidden rounded-xl text-start ring-1 ring-foreground/10"
-                >
-                  <Tile item={item} />
-                  <span className="block px-2 py-1.5 text-[11px]">
-                    {PHASES[item.phase]} · {item.kind === "video" ? "סרטון" : "תמונה"}
-                  </span>
-                </button>
-              ))}
-            </div>
+            <p className="text-xs text-muted-foreground">התמונה או הסרטון נשמרים בענן. סימון תמונה מכניס אותה לתיק העבודות בוואטסאפ, עם הכותרת שכותבים מתחתיה.</p>
+            {gallery.map((group) => (
+              <section key={group.key} className="space-y-2">
+                <h2 className="text-sm font-semibold">{group.name}</h2>
+                <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+                  {group.items.map((item) => (
+                    <GalleryCard
+                      key={item.id}
+                      item={item}
+                      onOpen={() => {
+                        setPublishMediaId(item.id)
+                        setPublishOpen(true)
+                      }}
+                      onPortfolio={(checked) =>
+                        updateMedia(item.id, {
+                          inPortfolio: checked,
+                          portfolioTitle: item.portfolioTitle || item.label,
+                        })
+                      }
+                      onTitle={(portfolioTitle) => updateMedia(item.id, { portfolioTitle })}
+                    />
+                  ))}
+                </div>
+              </section>
+            ))}
             {posts.length > 0 ? (
               <div className="space-y-2">
                 <h2 className="text-sm font-semibold">פורסם לרשתות</h2>
@@ -287,6 +312,70 @@ function ProfileForm({ clientId }: { clientId: string }) {
       </Field>
       <Button type="submit">שמירה</Button>
     </form>
+  )
+}
+
+function galleryGroups(data: AppData, clientId: string) {
+  const media = data.media.filter((item) => item.clientId === clientId)
+  const buckets = new Map<string, MediaItem[]>()
+  for (const item of media) {
+    const linked = item.treatmentId || data.appointments.find((appointment) => appointment.id === item.appointmentId)?.treatmentId || ""
+    const key = linked || "none"
+    const list = buckets.get(key) || []
+    list.push(item)
+    buckets.set(key, list)
+  }
+  const ordered: { key: string; name: string; items: MediaItem[] }[] = []
+  for (const treatment of data.treatments) {
+    const items = buckets.get(treatment.id)
+    if (items?.length) ordered.push({ key: treatment.id, name: treatment.name, items })
+  }
+  for (const [key, items] of buckets) {
+    if (!ordered.some((group) => group.key === key)) {
+      ordered.push({ key, name: key === "none" ? "בלי שיוך לטיפול" : treatmentOf(data, key)?.name || "טיפול", items })
+    }
+  }
+  return ordered
+}
+
+function GalleryCard({
+  item,
+  onOpen,
+  onPortfolio,
+  onTitle,
+}: {
+  item: MediaItem
+  onOpen: () => void
+  onPortfolio: (checked: boolean) => void
+  onTitle: (title: string) => void
+}) {
+  return (
+    <div className="overflow-hidden rounded-xl ring-1 ring-foreground/10">
+      <button type="button" onClick={onOpen} className="block w-full text-start">
+        <Tile item={item} />
+      </button>
+      <div className="space-y-2 px-2 py-2">
+        <p className="text-[11px]">
+          {PHASES[item.phase]} · {item.kind === "video" ? "סרטון" : "תמונה"}
+        </p>
+        {item.kind === "image" ? (
+          <>
+            <label className="flex items-center gap-2 text-xs">
+              <Checkbox checked={item.inPortfolio} onCheckedChange={(checked) => onPortfolio(checked === true)} />
+              בתיק העבודות
+            </label>
+            {item.inPortfolio ? (
+              <Input
+                value={item.portfolioTitle}
+                onChange={(event) => onTitle(event.target.value)}
+                placeholder="כותרת שתישלח עם התמונה"
+                className="h-8 text-xs"
+              />
+            ) : null}
+          </>
+        ) : null}
+      </div>
+    </div>
   )
 }
 

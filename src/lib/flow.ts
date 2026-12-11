@@ -113,8 +113,10 @@ function treatmentButtons(data: AppData): ChatButton[] {
 }
 
 function askScreening(data: AppData, thread: Thread): Thread {
-  const question = data.protocols.screening[thread.screeningIndex]
+  const treatment = treatmentOf(data, thread.treatmentId || "")
+  const question = treatment?.screening[thread.screeningIndex]
   if (!question) {
+    if (treatment?.protocol !== "micropigmentation") return beginScheduling(data, thread)
     return {
       ...push(
         thread,
@@ -164,15 +166,24 @@ function chooseTreatment(data: AppData, thread: Thread, treatmentId: string): { 
     }
     return { data, thread: sendProtocol(data, next) }
   }
+  if (treatment.screening.length > 0) {
+    next = { ...next, step: "screening", screeningIndex: 0 }
+    next = push(next, "bot", "לפני קביעת התור יש שאלון התאמה קצר.")
+    return { data, thread: askScreening(data, next) }
+  }
   next = push(next, "bot", "בטיפול השוטף אין סינון ואין תמונת גבות.")
   return { data, thread: beginScheduling(data, next) }
 }
 
 function answerScreening(data: AppData, thread: Thread, answer: "yes" | "no"): Thread {
-  const question = data.protocols.screening[thread.screeningIndex]
+  const treatment = treatmentOf(data, thread.treatmentId || "")
+  const question = treatment?.screening[thread.screeningIndex]
   if (!question) return askScreening(data, thread)
   if (answer === question.blockingAnswer) {
-    return { ...push(thread, "bot", data.protocols.screeningStopMessage), step: "stopped" }
+    return {
+      ...push(thread, "bot", treatment?.screeningStopMessage || "לפי התשובות, הטיפול לא מתאים כרגע."),
+      step: "stopped",
+    }
   }
   const screeningIndex = thread.screeningIndex + 1
   return askScreening(data, { ...thread, screeningIndex })
@@ -225,17 +236,18 @@ function sendPhoto(data: AppData, thread: Thread): { data: AppData; thread: Thre
 
 function sendProtocol(data: AppData, thread: Thread): Thread {
   return {
-    ...push(thread, "bot", declarationText(data), [{ id: "declare:approve", label: "מאשרת" }]),
+    ...push(thread, "bot", declarationText(data, thread.treatmentId || ""), [{ id: "declare:approve", label: "מאשרת" }]),
     step: "await_declaration",
     pendingAppointmentId: undefined,
     healthNotes: undefined,
   }
 }
 
-function declarationText(data: AppData) {
-  const items = data.protocols.declarationItems.map((item) => `□ ${item.text}`).join("\n")
+function declarationText(data: AppData, treatmentId: string) {
+  const treatment = treatmentOf(data, treatmentId)
+  const items = (treatment?.declarationItems || []).map((item) => `□ ${item.text}`).join("\n")
   return [
-    data.protocols.declarationIntro.trim(),
+    (treatment?.declarationIntro || "").trim(),
     "",
     items,
     "",
@@ -258,8 +270,9 @@ function keywordMentioned(text: string, key: string) {
   return false
 }
 
-function mentionedItems(data: AppData, text: string) {
-  return data.protocols.declarationItems.filter((item) => {
+function mentionedItems(data: AppData, text: string, treatmentId: string) {
+  const items = treatmentOf(data, treatmentId)?.declarationItems || []
+  return items.filter((item) => {
     const keys = item.keywords.split(",").map((part) => part.trim()).filter(Boolean)
     return keys.some((key) => keywordMentioned(text, key)) || (item.text.length > 1 && keywordMentioned(text, item.text))
   })
@@ -304,7 +317,7 @@ function withBooking(data: AppData, appointment: Appointment): AppData {
   thread = push(
     { ...thread, step: "await_declaration", treatmentId: appointment.treatmentId, pendingAppointmentId: appointment.id },
     "bot",
-    declarationText(data),
+    declarationText(data, appointment.treatmentId),
     [{ id: "declare:approve", label: "מאשרת" }],
   )
   return putThread(
@@ -447,7 +460,7 @@ function handleDeclaration(data: AppData, thread: Thread, text: string): AppData
   const pending = thread.pendingAppointmentId
     ? prepared.appointments.find((item) => item.id === thread.pendingAppointmentId && item.status === "pending_declaration")
     : undefined
-  const hits = mentionedItems(prepared, text)
+  const hits = mentionedItems(prepared, text, pending?.treatmentId || thread.treatmentId || "")
   const blocking = hits.filter((item) => item.blocking)
   if (blocking.length) {
     const listed = blocking.map((item) => item.text).join(", ")
@@ -754,12 +767,12 @@ export function deliverClientReminder(data: AppData, appointmentId: string, kind
       [{ id: uid("b"), label: "לתשלום היתרה", href: `/pay/${appointment.id}?kind=balance` }],
     )
   } else if (kind === "healing") {
-    if (!data.settings.sendHealingStages || treatment?.protocol !== "micropigmentation") return data
-    const text = data.protocols.healingStages.trim()
+    if (!treatment?.sendHealingStages) return data
+    const text = treatment.healingMessage.trim()
     if (!text) return data
     thread = push(thread, "bot", text)
   } else if (treatment) {
-    if (treatment.protocol === "micropigmentation" && !data.settings.sendAftercareMicro) return data
+    if (!treatment.sendAftercare) return data
     const text = aftercareFor(data, treatment).trim()
     if (!text) return data
     thread = push(thread, "bot", text)

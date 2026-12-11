@@ -5,7 +5,6 @@ import { usePathname } from "next/navigation"
 import { useState } from "react"
 import {
   CalendarDays,
-  ClipboardList,
   Contact,
   LayoutGrid,
   MessageCircle,
@@ -25,7 +24,6 @@ const NAV = [
 
 const MORE = [
   { href: "/treatments", label: "טיפולים", icon: Sparkles },
-  { href: "/protocols", label: "פרוטוקולים", icon: ClipboardList },
   { href: "/revenue", label: "הכנסות", icon: Receipt },
   { href: "/settings", label: "הגדרות", icon: Settings },
 ]
@@ -36,8 +34,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
   const { data } = useApp()
   const [moreOpen, setMoreOpen] = useState(false)
+  const isSite = pathname === "/p" || pathname.startsWith("/p/")
   const isPublic = pathname.startsWith("/declare") || pathname.startsWith("/pay")
   const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href))
+
+  if (isSite) {
+    return <div className="min-h-dvh bg-[#eef0f3]">{children}</div>
+  }
 
   if (isPublic) {
     return (
