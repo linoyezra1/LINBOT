@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { ArrowRight, Play } from "lucide-react"
 import { PageBody, PageHeader } from "@/components/app-shell"
@@ -19,8 +19,12 @@ import { DAY_NAMES, formatDateOnly, formatMoney, formatTime, formatWhen, startOf
 import { balanceDue, paymentLabel, treatmentOf } from "@/lib/rules"
 import { useApp } from "@/lib/store"
 import type { AppData, Appointment, MediaItem, SocialPlatform } from "@/lib/types"
+import { receiptLabel, requestReceipt } from "@/lib/smartbee/browser"
 import { isPublicMediaUrl, uploadPublicMedia } from "@/lib/upload-media"
 import { cn } from "@/lib/utils"
+
+const DEFAULT_POST_CAPTION =
+  "#עיצובגבות #עיצובושיקוםגבותטבעיות #ראשוןלציון #מיקרובליידינג #גבותמושלמות #פריוישראל #סידורגבות #גבות"
 
 const PHASES: Record<MediaItem["phase"], string> = {
   before: "לפני",
@@ -158,8 +162,31 @@ export function ClientFileView({ id }: { id: string }) {
                     <Button type="button" size="sm" variant="outline" onClick={() => markPaid(appointment.id, "balance", !appointment.balancePaid)}>
                       {appointment.balancePaid ? "ביטול יתרה" : "סימון יתרה"}
                     </Button>
-                    <Button type="button" size="sm" onClick={() => issueInvoice(appointment.id)}>
-                      {appointment.invoiceIssued ? appointment.invoiceNumber : "הפק חשבונית"}
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => {
+                        if (!appointment.depositPaid && !appointment.balancePaid) {
+                          toast.error("אפשר להפיק קבלה רק אחרי שסומן תשלום.")
+                          return
+                        }
+                        const paidAmount =
+                          (appointment.depositPaid ? appointment.depositDue : 0) + (appointment.balancePaid ? balanceDue(appointment) : 0)
+                        void requestReceipt({
+                          tenantId: data.settings.tenantId,
+                          appointmentId: appointment.id,
+                          clientId: client.id,
+                          kind: "paid",
+                          customerName: client.name,
+                          customerPhone: client.phone,
+                          description: treatment?.name || "טיפול",
+                          amount: paidAmount,
+                        })
+                          .then((receipt) => issueInvoice(appointment.id, receiptLabel(receipt)))
+                          .catch((error: unknown) => toast.error(error instanceof Error ? error.message : "הפקת הקבלה נכשלה."))
+                      }}
+                    >
+                      {appointment.invoiceIssued ? appointment.invoiceNumber : "הפק קבלה"}
                     </Button>
                   </div>
                 </article>
@@ -421,7 +448,10 @@ function PublishDialog({
 }) {
   const selected = media.find((item) => item.id === mediaId) ?? null
   const video = selected?.kind === "video"
-  const [caption, setCaption] = useState("")
+  const [caption, setCaption] = useState(DEFAULT_POST_CAPTION)
+  useEffect(() => {
+    if (open) setCaption(DEFAULT_POST_CAPTION)
+  }, [open])
   const [platforms, setPlatforms] = useState<SocialPlatform[]>(["instagram"])
   const [sending, setSending] = useState(false)
   function toggle(platform: SocialPlatform, checked: boolean) {
@@ -462,16 +492,30 @@ function PublishDialog({
           platforms: chosen,
         }),
       })
-      const body = (await response.json()) as { error?: string }
-      if (!response.ok) {
-        toast.error(body.error || "הפרסום נכשל")
+      const body = (await response.json()) as {
+        error?: string
+        results?: { platform: string; status: string; error?: string | null }[]
+      }
+      const published = (body.results || []).filter((item) => item.status === "published").map((item) => item.platform)
+      const failed = (body.results || []).filter((item) => item.status === "failed")
+      if (!response.ok || published.length === 0) {
+        toast.error(body.error || failed.map((item) => item.error).filter(Boolean).join(" ") || "הפוסט לא עלה.")
         return
       }
-      const ok = publish({ clientId, mediaId: selected.id, caption, platforms: chosen })
-      if (ok) {
-        setCaption("")
-        onClose()
-      }
+      const ok = publish({
+        clientId,
+        mediaId: selected.id,
+        caption,
+        platforms: chosen.filter((platform) => published.includes(platform)),
+      })
+      if (!ok) return
+      const names = published.map((platform) => (platform === "instagram" ? "אינסטגרם" : platform === "facebook" ? "פייסבוק" : platform === "tiktok" ? "טיקטוק" : platform))
+      toast.success(`הפוסט עלה ל${names.join(" ול")}.`)
+      if (failed.length) toast.error(failed.map((item) => item.error).filter(Boolean).join(" ") || "חלק מהרשתות לא עלו.")
+      setCaption(DEFAULT_POST_CAPTION)
+      onClose()
+    } catch {
+      toast.error("הפוסט לא עלה. אין קשר לשרת.")
     } finally {
       setSending(false)
     }

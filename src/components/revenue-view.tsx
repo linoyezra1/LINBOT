@@ -99,7 +99,7 @@ export function RevenueView() {
           <Metric label="מקדמות" value={formatMoney(deposits)} />
           <Metric label="יתרות" value={formatMoney(balances)} />
           <Metric label="סה״כ נגבה" value={formatMoney(deposits + balances)} />
-          <Metric label="חשבוניות שהופקו" value={String(invoices)} />
+          <Metric label="קבלות שהופקו" value={String(invoices)} />
         </section>
         <div className="space-y-2">
           {rows.map((item) => {
@@ -117,7 +117,7 @@ export function RevenueView() {
                 </div>
                 <p className="mt-1 text-xs text-muted-foreground">
                   {paymentLabel(item)}
-                  {item.invoiceIssued ? ` · ${item.invoiceNumber}` : " · בלי חשבונית"}
+                  {item.invoiceIssued ? ` · ${item.invoiceNumber}` : " · בלי קבלה"}
                 </p>
               </article>
             )

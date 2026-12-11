@@ -15,6 +15,20 @@ function accountIdOf(account: { _id?: string; accountId?: string; id?: string })
   return account._id || account.accountId || account.id || ""
 }
 
+const PLATFORM_LABELS: Record<string, string> = {
+  instagram: "אינסטגרם",
+  facebook: "פייסבוק",
+  tiktok: "טיקטוק",
+}
+
+function platformLabel(platform: string) {
+  return PLATFORM_LABELS[platform] || platform
+}
+
+function isLiveStatus(status: string) {
+  return ["published", "success", "posted", "live"].includes(status.toLowerCase())
+}
+
 export async function publishClinicPost(input: {
   tenantId: string
   caption: string
@@ -58,7 +72,7 @@ export async function publishClinicPost(input: {
     const account = accounts.find((item) => item.platform === name)
     const id = account ? accountIdOf(account) : ""
     if (!id) {
-      results.push({ platform: name, status: "failed", error: "החשבון לא מחובר" })
+      results.push({ platform: name, status: "failed", error: `הפוסט לא עלה ל${platformLabel(name)}. החשבון לא מחובר.` })
       continue
     }
     platforms.push({ platform: name, accountId: id })
@@ -68,6 +82,12 @@ export async function publishClinicPost(input: {
     error.status = 400
     throw error
   }
+  console.log("[social:publish] sending", {
+    tenantId: input.tenantId,
+    platforms: platforms.map((item) => item.platform),
+    mediaKind: input.mediaKind,
+    mediaUrl: input.mediaUrl,
+  })
   const json = await gateway("/posts", {
     method: "POST",
     body: {
@@ -77,21 +97,51 @@ export async function publishClinicPost(input: {
       platforms,
     },
   })
-  const post = (json.post || {}) as { _id?: string; platforms?: { platform?: string; status?: string; platformPostUrl?: string; platformPostId?: string; error?: string }[] }
-  const rows = (Array.isArray(post.platforms) ? post.platforms : platforms.map((item) => ({ platform: item.platform, status: "published" }))) as {
-    platform?: string
+  const post = (json.post || json.data || {}) as {
+    _id?: string
     status?: string
-    platformPostUrl?: string
-    platformPostId?: string
-    error?: string
-  }[]
+    platforms?: { platform?: string; status?: string; platformPostUrl?: string; platformPostId?: string; error?: string }[]
+  }
+  const rows = Array.isArray(post.platforms) ? post.platforms : []
+  console.log("[social:publish] zernio response", {
+    postId: post._id || null,
+    status: post.status || "",
+    platforms: rows.map((row) => ({ platform: row.platform, status: row.status, error: row.error || "", url: row.platformPostUrl || "" })),
+    body: JSON.stringify(json).slice(0, 1500),
+  })
+  if (!rows.length) {
+    const live = isLiveStatus(post.status || "")
+    for (const item of platforms) {
+      results.push({
+        platform: item.platform,
+        status: live ? "published" : "failed",
+        postId: post._id || null,
+        error: live ? null : `הפוסט לא עלה ל${platformLabel(item.platform)}. זרינו החזיר סטטוס ${post.status || "בלי אישור"}.`,
+      })
+    }
+  }
   for (const row of rows) {
+    const live = Boolean(row.platformPostUrl || row.platformPostId) || isLiveStatus(row.status || "")
     results.push({
       platform: row.platform || "",
-      status: row.platformPostUrl || row.status === "published" ? "published" : "failed",
+      status: row.error || !live ? "failed" : "published",
       postId: row.platformPostId || post._id || null,
       postUrl: row.platformPostUrl || null,
-      error: row.error || null,
+      error: row.error || (live ? null : `הפוסט לא עלה ל${platformLabel(row.platform || "")}.`),
+    })
+  }
+  const failed = results.filter((item) => item.status === "failed")
+  const published = results.filter((item) => item.status === "published")
+  if (failed.length) {
+    console.error("[social:publish] failed", {
+      postId: post._id || null,
+      failed: failed.map((item) => ({ platform: item.platform, error: item.error })),
+      published: published.map((item) => item.platform),
+    })
+  } else {
+    console.log("[social:publish] success", {
+      postId: post._id || null,
+      platforms: published.map((item) => item.platform),
     })
   }
   return { postId: post._id || null, results }

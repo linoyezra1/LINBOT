@@ -94,7 +94,7 @@ type Store = {
   cancel: (appointmentId: string) => void
   markMissed: (appointmentId: string) => void
   markPaid: (appointmentId: string, kind: "deposit" | "balance", paid?: boolean) => void
-  issueInvoice: (appointmentId: string) => void
+  issueInvoice: (appointmentId: string, receiptLabel?: string) => void
   complete: (appointmentId: string) => void
   addMedia: (item: Omit<MediaItem, "id">) => void
   updateMedia: (id: string, patch: Partial<MediaItem>) => void
@@ -440,31 +440,30 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             }),
           }
         })
-        toast.success(paid ? "התשלום סומן. חשבונית לא הופקה אוטומטית." : "סימון התשלום הוסר")
+        toast.success(paid ? "התשלום סומן." : "סימון התשלום הוסר")
       },
-      issueInvoice: (appointmentId) => {
+      issueInvoice: (appointmentId, receiptLabel) => {
         const appointment = data.appointments.find((item) => item.id === appointmentId)
         if (!appointment) return
-        if (!appointment.depositPaid && !appointment.balancePaid) {
-          toast.error("אפשר להפיק חשבונית רק אחרי שסומן תשלום.")
-          return
-        }
         if (appointment.invoiceIssued) {
-          toast.error("כבר הופקה חשבונית לתור הזה.")
+          toast.error("כבר הופקה קבלה לתור הזה.")
           return
         }
-        const number = `INV-${1040 + data.appointments.filter((item) => item.invoiceIssued).length + 1}`
+        if (!receiptLabel) {
+          toast.error("הקבלה מופקת מול SmartBee אחרי התשלום.")
+          return
+        }
         setData((prev) =>
           prev
             ? {
                 ...prev,
                 appointments: prev.appointments.map((item) =>
-                  item.id === appointmentId ? { ...item, invoiceIssued: true, invoiceNumber: number } : item,
+                  item.id === appointmentId ? { ...item, invoiceIssued: true, invoiceNumber: receiptLabel } : item,
                 ),
               }
             : prev,
         )
-        toast.success(`הופקה חשבונית ${number}`)
+        toast.success(receiptLabel)
       },
       complete: (appointmentId) => {
         setData((prev) =>
@@ -521,7 +520,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               }
             : prev,
         )
-        toast.success("הפוסט נשלח לפרסום")
         return true
       },
       signDeclaration: (input) => {
