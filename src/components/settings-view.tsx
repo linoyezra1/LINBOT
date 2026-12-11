@@ -188,6 +188,7 @@ export function SettingsView() {
               </div>
             ))}
           </div>
+          </div>
         </CollapsibleSection>
 
         <CollapsibleSection title="קוסמטיקאיות">
