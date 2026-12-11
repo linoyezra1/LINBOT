@@ -66,9 +66,9 @@ export async function publishAppointment(data: AppData, appointmentId: string) {
   const appointment = data.appointments.find((item) => item.id === appointmentId)
   const treatment = data.treatments.find((item) => item.id === appointment?.treatmentId)
   const client = data.clients.find((item) => item.id === appointment?.clientId)
-  if (!appointment || !treatment || !client) return
-  if (appointment.status === "pending_declaration") return
-  await fetch("/api/clinic/appointments", {
+  if (!appointment || !treatment || !client) return false
+  if (appointment.status === "pending_declaration") return false
+  const response = await fetch("/api/clinic/appointments", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
@@ -95,4 +95,5 @@ export async function publishAppointment(data: AppData, appointmentId: string) {
       },
     }),
   })
+  return response.ok
 }

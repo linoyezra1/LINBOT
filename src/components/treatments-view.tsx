@@ -8,6 +8,7 @@ import { PageBody, PageHeader } from "@/components/app-shell"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { formatMoney } from "@/lib/format"
+import { treatmentColor } from "@/lib/treatment-color"
 import { useApp } from "@/lib/store"
 import type { Treatment } from "@/lib/types"
 import { cn } from "@/lib/utils"
@@ -117,6 +118,11 @@ function TreatmentRow({ treatment, onDelete, onCopy }: { treatment: Treatment; o
       }}
       onPointerCancel={resetHold}
     >
+      <span
+        aria-hidden
+        className="size-3 shrink-0 rounded-full"
+        style={{ backgroundColor: treatmentColor(treatment.color, treatment.id) }}
+      />
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium">{treatment.name}</p>
         <p className="text-xs text-muted-foreground">

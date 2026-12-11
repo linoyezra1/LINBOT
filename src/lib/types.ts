@@ -17,6 +17,7 @@ export type Treatment = {
   returningWithinMonths: number
   newClientAfterMonths: number
   protocol: ProtocolKind
+  color: string
   touchupGapDays: number
   retentionDays: number
   retentionMonths: number

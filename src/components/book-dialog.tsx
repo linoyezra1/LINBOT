@@ -28,6 +28,7 @@ export function BookDialog({
   const [treatmentId, setTreatmentId] = useState(data.treatments.find((item) => item.active)?.id ?? "")
   const [staffId, setStaffId] = useState(preset?.staffId ?? "")
   const [start, setStart] = useState(preset?.start ? toDatetimeLocal(preset.start) : "")
+  const [saving, setSaving] = useState(false)
 
   useEffect(() => {
     if (!open) return
@@ -57,7 +58,7 @@ export function BookDialog({
     if (!people.some((person) => person.id === staffId)) setStaffId(people[0].id)
   }, [people, staffId])
 
-  function submit() {
+  async function submit() {
     let id = clientId
     let created: { id: string; name: string; phone: string; notes: string } | undefined
     if (isNew) {
@@ -66,7 +67,9 @@ export function BookDialog({
       created = { id, name: name.trim(), phone: phone.trim(), notes: "" }
     }
     if (!id || !treatmentId || !staffId || !start) return
-    const ok = book({ clientId: id, treatmentId, staffId, start: new Date(start).toISOString() }, created)
+    setSaving(true)
+    const ok = await book({ clientId: id, treatmentId, staffId, start: new Date(start).toISOString() }, created)
+    setSaving(false)
     if (ok) onOpenChange(false)
   }
 
@@ -89,15 +92,17 @@ export function BookDialog({
               }}
             >
               <SelectTrigger className="w-full">
-                <SelectValue placeholder="בחירה" />
+                <SelectValue className="text-start" placeholder="בחירה">
+                  {(value) => (value === "__new" ? "לקוחה חדשה" : data.clients.find((client) => client.id === value)?.name ?? "")}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 {data.clients.map((client) => (
-                  <SelectItem key={client.id} value={client.id}>
+                  <SelectItem key={client.id} value={client.id} label={client.name}>
                     {client.name}
                   </SelectItem>
                 ))}
-                <SelectItem value="__new">לקוחה חדשה</SelectItem>
+                <SelectItem value="__new" label="לקוחה חדשה">לקוחה חדשה</SelectItem>
               </SelectContent>
             </Select>
           </Field>
@@ -114,13 +119,18 @@ export function BookDialog({
           <Field label="טיפול">
             <Select value={treatmentId} onValueChange={(value) => setTreatmentId(value ?? "")}>
               <SelectTrigger className="w-full">
-                <SelectValue />
+                <SelectValue className="text-start">
+                  {(value) => {
+                    const item = data.treatments.find((treatment) => treatment.id === value)
+                    return item ? `${item.name} · ${item.durationMin} דק׳` : ""
+                  }}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 {data.treatments
                   .filter((item) => item.active)
                   .map((item) => (
-                    <SelectItem key={item.id} value={item.id}>
+                    <SelectItem key={item.id} value={item.id} label={`${item.name} · ${item.durationMin} דק׳`}>
                       {item.name} · {item.durationMin} דק׳
                     </SelectItem>
                   ))}
@@ -143,24 +153,26 @@ export function BookDialog({
           <Field label="יומן" hint="לקוסמטיקאית יכולים להיות כמה יומנים. הם לא מתנגשים זה בזה.">
             <Select value={staffId} onValueChange={(value) => setStaffId(value ?? "")}>
               <SelectTrigger className="w-full">
-                <SelectValue placeholder="בחירה" />
+                <SelectValue className="text-start" placeholder="בחירה">
+                  {(value) => calendarLabel(data, String(value ?? ""))}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 {people.map((person) => (
-                  <SelectItem key={person.id} value={person.id}>
+                  <SelectItem key={person.id} value={person.id} label={calendarLabel(data, person.id)}>
                     {calendarLabel(data, person.id)}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
           </Field>
-          <Field label="מועד" hint="שני יומנים יכולים להיות תפוסים באותה שעה.">
+          <Field label="מועד">
             <Input type="datetime-local" value={start} onChange={(event) => setStart(event.target.value)} />
           </Field>
         </div>
         <DialogFooter>
-          <Button type="button" onClick={submit}>
-            {treatment?.protocol === "micropigmentation" ? "שליחת פרוטוקול" : "שריון ביומן"}
+          <Button type="button" onClick={() => void submit()} disabled={saving}>
+            קבע תור
           </Button>
         </DialogFooter>
       </DialogContent>

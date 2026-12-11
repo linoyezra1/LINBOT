@@ -16,7 +16,9 @@ import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { uid } from "@/lib/format"
 import { useApp } from "@/lib/store"
+import { defaultTreatmentColor, TREATMENT_SWATCHES } from "@/lib/treatment-color"
 import { defaultCancellationFeeText, protocolFieldsFromGlobal } from "@/lib/treatment-policy"
+import { cn } from "@/lib/utils"
 import type { ProtocolContent, ProtocolKind, Treatment } from "@/lib/types"
 
 const TOPICS = [
@@ -33,8 +35,9 @@ function protocolLabel(value: string) {
 }
 
 function empty(protocols: ProtocolContent): Treatment {
+  const id = uid("t")
   return {
-    id: uid("t"),
+    id,
     name: "",
     price: 0,
     durationMin: 60,
@@ -50,6 +53,7 @@ function empty(protocols: ProtocolContent): Treatment {
     returningWithinMonths: 12,
     newClientAfterMonths: 14,
     protocol: "regular",
+    color: defaultTreatmentColor(id),
     touchupGapDays: 30,
     retentionDays: 21,
     retentionMonths: 11,
@@ -137,6 +141,34 @@ export function TreatmentEditor({ id }: { id?: string }) {
         <Section id="price" title="מחירון">
           <Field label="שם הטיפול">
             <Input value={draft.name} onChange={(event) => patch({ name: event.target.value })} />
+          </Field>
+          <Field label="צבע ביומן" hint="התורים של הטיפול הזה יופיעו ביומן בצבע שנבחר.">
+            <div className="flex flex-wrap items-center gap-2">
+              {TREATMENT_SWATCHES.map((swatch) => {
+                const selected = draft.color.toLowerCase() === swatch.value
+                return (
+                  <button
+                    key={swatch.value}
+                    type="button"
+                    aria-label={swatch.label}
+                    aria-pressed={selected}
+                    onClick={() => patch({ color: swatch.value })}
+                    className={cn("size-8 rounded-full ring-2 ring-offset-2", selected ? "ring-foreground" : "ring-transparent")}
+                    style={{ backgroundColor: swatch.value }}
+                  />
+                )
+              })}
+              <label className="ms-1 flex items-center gap-2 text-xs text-muted-foreground">
+                אחר
+                <input
+                  type="color"
+                  aria-label="צבע אחר"
+                  value={draft.color}
+                  onChange={(event) => patch({ color: event.target.value })}
+                  className="size-8 cursor-pointer rounded-full border border-border bg-transparent p-0.5"
+                />
+              </label>
+            </div>
           </Field>
           <div className="grid gap-3 md:grid-cols-2">
             <Field label="מחיר">

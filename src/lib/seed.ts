@@ -1,4 +1,5 @@
 import type { AppData, DayHours, ProtocolContent, ProtocolKind, Treatment } from "@/lib/types"
+import { defaultTreatmentColor } from "@/lib/treatment-color"
 import { defaultCancellationFeeText, protocolFieldsFromGlobal } from "@/lib/treatment-policy"
 import { addDays, addMonths, ymd } from "@/lib/format"
 
@@ -262,6 +263,7 @@ export function createSeed(): AppData {
       ...item,
       protocol: item.protocol as ProtocolKind,
       ...protocolFieldsFromGlobal(item.protocol as ProtocolKind, data.protocols),
+      color: defaultTreatmentColor(item.id),
     })),
   } as AppData
 }

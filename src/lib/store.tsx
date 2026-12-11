@@ -30,6 +30,7 @@ import type {
 } from "@/lib/types"
 import { uid } from "@/lib/format"
 import { STUDIO_LEGAL_NAME } from "@/lib/studio"
+import { treatmentColor } from "@/lib/treatment-color"
 import { cancellationFeeTextOf, protocolFieldsFromGlobal } from "@/lib/treatment-policy"
 import { publishAppointment, publishCatalog, publishPortfolio } from "@/lib/whatsapp/publish-client"
 
@@ -74,6 +75,7 @@ function withTreatmentPolicy(data: AppData): AppData {
         typeof item.sendAftercare === "boolean"
           ? item.sendAftercare
           : item.protocol !== "micropigmentation" || data.settings.sendAftercareMicro !== false,
+      color: treatmentColor(item.color, item.id),
       ...protocolFieldsFromGlobal(item.protocol, data.protocols, item),
     })),
   }
@@ -93,7 +95,7 @@ type Store = {
   deleteStaff: (id: string) => void
   saveMember: (member: Member) => void
   deleteMember: (id: string) => void
-  book: (input: BookInput, newClient?: Client) => boolean
+  book: (input: BookInput, newClient?: Client) => Promise<boolean>
   cancel: (appointmentId: string) => void
   markMissed: (appointmentId: string) => void
   markPaid: (appointmentId: string, kind: "deposit" | "balance", paid?: boolean) => void
@@ -469,27 +471,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }
         setData((prev) => (prev ? { ...prev, members: prev.members.filter((item) => item.id !== id) } : prev))
       },
-      book: (input, newClient) => {
-        let ok = false
-        let message = ""
-        setData((prev) => {
-          if (!prev) return prev
-          const base = newClient ? { ...prev, clients: [...prev.clients, newClient] } : prev
-          const result = bookAppointment(base, input)
-          ok = result.ok
-          if (!result.ok) message = result.message
-          return result.ok ? result.data : prev
-        })
-        const micro = data.treatments.find((item) => item.id === input.treatmentId)?.protocol === "micropigmentation"
-        if (ok) {
-          toast.success(
-            micro
-              ? "נשלח פרוטוקול האיסורים. התור נקבע רק אחרי שהמטופלת מאשרת"
-              : "התור נשמר ביומן",
-          )
+      book: async (input, newClient) => {
+        if (!data) return false
+        const base = newClient ? { ...data, clients: [...data.clients, newClient] } : data
+        const result = bookAppointment(base, input, { reserveNow: true })
+        if (!result.ok) {
+          toast.error(result.message || "לא הצלחתי לשריין את התור")
+          return false
         }
-        else toast.error(message || "לא הצלחתי לשריין את התור")
-        return ok
+        const appointmentId = result.data.appointments.find((item) => !base.appointments.some((old) => old.id === item.id))?.id ?? ""
+        setData(result.data)
+        const sent = appointmentId ? await publishAppointment(result.data, appointmentId).catch(() => false) : false
+        toast.success(sent ? "התור נקבע בהצלחה. נשלח ללקוחה בוואטסאפ." : "התור נקבע. ההודעה בוואטסאפ לא נשלחה.")
+        return true
       },
       cancel: (appointmentId) => {
         setData((prev) => (prev ? cancelAppointment(prev, appointmentId) : prev))
@@ -562,7 +556,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       },
       addMedia: (item) => {
         setData((prev) => (prev ? { ...prev, media: [{ ...item, id: uid("md") }, ...prev.media] } : prev))
-        toast.success("הקובץ נוסף לתיק")
+        toast.success(item.inPortfolio ? "התמונה נוספה לגלריה" : "הקובץ נוסף לתיק")
       },
       updateMedia: (id, patch) => {
         setData((prev) =>

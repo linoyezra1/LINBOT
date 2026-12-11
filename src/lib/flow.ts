@@ -380,7 +380,7 @@ function commitBooking(data: AppData, appointment: Appointment, declarationNotes
   )
 }
 
-export function bookAppointment(data: AppData, input: BookInput, options?: { recordDeclaration?: boolean; notes?: string }): Result {
+export function bookAppointment(data: AppData, input: BookInput, options?: { recordDeclaration?: boolean; notes?: string; reserveNow?: boolean }): Result {
   const check = evaluateBooking(data, input)
   if (!check.ok) return { ok: false, data, message: check.message }
   const micro = check.treatment.protocol === "micropigmentation"
@@ -390,7 +390,7 @@ export function bookAppointment(data: AppData, input: BookInput, options?: { rec
     staffId: input.staffId,
     treatmentId: input.treatmentId,
     start: check.start.toISOString(),
-    status: micro && !options?.recordDeclaration ? "pending_declaration" : "reserved",
+    status: micro && !options?.recordDeclaration && !options?.reserveNow ? "pending_declaration" : "reserved",
     seriesIndex: check.seriesIndex,
     standing: check.plan.standing,
     durationMin: check.plan.durationMin,

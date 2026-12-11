@@ -8,6 +8,7 @@ import { BookDialog } from "@/components/book-dialog"
 import { Button } from "@/components/ui/button"
 import { addDays, formatShortDay, formatTime, parseYmd, startOfDay, ymd } from "@/lib/format"
 import { clientOf, dayHours, treatmentOf, calendarLabel } from "@/lib/rules"
+import { calendarPaint } from "@/lib/treatment-color"
 import { useApp } from "@/lib/store"
 import { cn } from "@/lib/utils"
 
@@ -133,6 +134,7 @@ export function CalendarView() {
                       const height = Math.max(28, (duration / 60) * HOUR_PX - 4)
                       const bufferHeight = (buffer / 60) * HOUR_PX
                       const pending = item.status === "pending_declaration"
+                      const paint = calendarPaint(treatment?.color, item.treatmentId)
                       return (
                         <div key={item.id}>
                           <button
@@ -141,13 +143,14 @@ export function CalendarView() {
                               event.stopPropagation()
                               setAppointmentId(item.id)
                             }}
-                            className={cn(
-                              "absolute inset-x-1 overflow-hidden rounded-lg px-1.5 py-1 text-start ring-1",
-                              pending
-                                ? "border border-dashed border-primary/40 bg-primary/5 text-foreground"
-                                : "bg-primary/15 text-primary ring-primary/25",
-                            )}
-                            style={{ top, height }}
+                            className="absolute inset-x-1 overflow-hidden rounded-lg px-1.5 py-1 text-start text-foreground"
+                            style={{
+                              top,
+                              height,
+                              backgroundColor: pending ? paint.soft : paint.bg,
+                              boxShadow: pending ? `inset 0 0 0 1px ${paint.ink}` : `inset 0 0 0 1px ${paint.ring}`,
+                              border: pending ? `1px dashed ${paint.ink}` : undefined,
+                            }}
                           >
                             <span className="block truncate text-[11px] font-semibold">
                               {formatTime(item.start)} {client?.name}
@@ -159,8 +162,8 @@ export function CalendarView() {
                           </button>
                           {bufferHeight > 6 ? (
                             <div
-                              className="pointer-events-none absolute inset-x-1 rounded-b-md bg-primary/5"
-                              style={{ top: top + height, height: bufferHeight }}
+                              className="pointer-events-none absolute inset-x-1 rounded-b-md"
+                              style={{ top: top + height, height: bufferHeight, backgroundColor: paint.soft }}
                             />
                           ) : null}
                         </div>

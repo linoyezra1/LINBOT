@@ -6,6 +6,7 @@ import { useState } from "react"
 import {
   CalendarDays,
   Contact,
+  Images,
   LayoutGrid,
   MessageCircle,
   Receipt,
@@ -23,6 +24,7 @@ const NAV = [
 ]
 
 const MORE = [
+  { href: "/gallery", label: "גלריה", icon: Images },
   { href: "/treatments", label: "טיפולים", icon: Sparkles },
   { href: "/revenue", label: "הכנסות", icon: Receipt },
   { href: "/settings", label: "הגדרות", icon: Settings },
