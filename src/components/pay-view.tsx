@@ -5,6 +5,7 @@ import { useState } from "react"
 import { useParams, useSearchParams } from "next/navigation"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { formatMoney } from "@/lib/format"
 import { PAYMENT_METHODS, receiptPayment } from "@/lib/payments"
 import { balanceDue, clientOf, treatmentOf } from "@/lib/rules"
@@ -29,6 +30,7 @@ export function PayView() {
   const { data, recordPayment } = useApp()
   const [busy, setBusy] = useState(false)
   const [method, setMethod] = useState<PaymentMethod>("bit")
+  const [issuedPopup, setIssuedPopup] = useState<{ amount: number; link: string; sent: boolean; already: boolean } | null>(null)
   const appointment = data.appointments.find((item) => item.id === params.appointmentId)
   if (!appointment) return <p className="p-6 text-sm">קישור התשלום לא פעיל.</p>
   const client = clientOf(data, appointment.clientId)
@@ -115,7 +117,9 @@ export function PayView() {
                     linkToOriginal: receipt.linkToOriginal,
                   },
                 })
-                if (receipt.linkToOriginal && !receipt.alreadyIssued) toast.success("הקישור לקבלה נשלח לוואטסאפ.")
+                if (receipt.linkToOriginal) {
+                  setIssuedPopup({ amount, link: receipt.linkToOriginal, sent: receipt.whatsappSent === true, already: receipt.alreadyIssued })
+                }
               })
               .catch((error: unknown) => toast.error(error instanceof Error ? error.message : "הפקת הקבלה נכשלה."))
               .finally(() => setBusy(false))
@@ -124,6 +128,35 @@ export function PayView() {
           {busy ? "מפיקים קבלה..." : "אישור תשלום"}
         </Button>
       )}
+      <Dialog open={!!issuedPopup} onOpenChange={(open) => !open && setIssuedPopup(null)}>
+        <DialogContent className="max-w-sm rounded-3xl p-6 text-center" dir="rtl">
+          <DialogHeader className="items-center pe-0 text-center">
+            <span className="mx-auto flex size-12 items-center justify-center rounded-full bg-[#edf3ed] text-[#58745c]">
+              <Check size={22} />
+            </span>
+            <DialogTitle className="text-lg">קבלה הופקה בהצלחה</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            {issuedPopup
+              ? issuedPopup.already
+                ? `כבר קיימת קבלה על סך ${formatMoney(issuedPopup.amount)}.`
+                : issuedPopup.sent
+                  ? `יצאה קבלה על סך ${formatMoney(issuedPopup.amount)} ונשלחה ללקוחה בוואטסאפ.`
+                  : `יצאה קבלה על סך ${formatMoney(issuedPopup.amount)}. ההודעה בוואטסאפ לא נשלחה.`
+              : null}
+          </p>
+          {issuedPopup?.link ? (
+            <a
+              href={issuedPopup.link}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-11 items-center justify-center rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground"
+            >
+              צפייה בקבלה
+            </a>
+          ) : null}
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
