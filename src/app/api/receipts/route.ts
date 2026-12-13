@@ -17,6 +17,7 @@ export async function POST(request: Request) {
     description?: string
     amount?: number
     payment?: ReceiptPayment
+    paymentMethod?: string
   } | null
   if (!body?.appointmentId || !body.customerName || !body.description || !(Number(body.amount) > 0)) {
     return Response.json({ error: "חסרים פרטי תשלום להפקת קבלה." }, { status: 400 })
@@ -33,6 +34,7 @@ export async function POST(request: Request) {
       description: body.description,
       amount: Number(body.amount),
       payment: body.payment,
+      paymentMethod: body.paymentMethod,
     })
     return Response.json(receipt)
   } catch (error) {

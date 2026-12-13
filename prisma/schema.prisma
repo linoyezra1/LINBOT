@@ -116,8 +116,10 @@ model ClinicAppointment {
   treatment   ClinicTreatment @relation(fields: [treatmentId], references: [id], onDelete: Cascade)
   start       DateTime
   durationMin Int             @default(60)
-  status      String          @default("RESERVED")
-  createdAt   DateTime        @default(now())
+  status                String   @default("RESERVED")
+  depositPaymentMethod  String   @default("")
+  balancePaymentMethod  String   @default("")
+  createdAt             DateTime @default(now())
   updatedAt   DateTime        @updatedAt
   reminders   AppointmentReminder[]
 
@@ -190,6 +192,7 @@ model ClinicReceipt {
   linkToOriginal         String   @default("")
   linkToCopy             String   @default("")
   amount                 Int      @default(0)
+  paymentMethod          String   @default("")
   description            String   @default("")
   customerName           String   @default("")
   customerPhone          String   @default("")

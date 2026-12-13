@@ -24,6 +24,7 @@ export type IssueReceiptInput = {
   description: string
   amount: number
   payment?: ReceiptPayment
+  paymentMethod?: string
 }
 
 function safeId(value: string) {
@@ -35,11 +36,18 @@ function providerMsgIdFor(input: IssueReceiptInput) {
 }
 
 function paymentOf(input: IssueReceiptInput): ReceiptPayment {
-  if (!input.payment) return { method: "other", sum: input.amount, description: "תשלום באשראי או בביט" }
+  if (!input.payment) {
+    throw new SmartBeeError("צריך לבחור אמצעי תשלום.", { status: 400, retrySameId: false })
+  }
   if (input.payment.sum !== input.amount) {
     throw new SmartBeeError("סכום אמצעי התשלום לא תואם לסכום הקבלה.", { status: 400, retrySameId: false })
   }
   return input.payment
+}
+
+export async function saveAppointmentPaymentMethod(input: { appointmentId: string; kind: "deposit" | "balance"; method: string }) {
+  const data = input.kind === "deposit" ? { depositPaymentMethod: input.method } : { balancePaymentMethod: input.method }
+  await prisma.clinicAppointment.updateMany({ where: { id: input.appointmentId }, data })
 }
 
 function customerOf(input: IssueReceiptInput): ReceiptCustomer {
@@ -136,12 +144,14 @@ export async function issueClinicReceipt(input: IssueReceiptInput) {
       providerMsgId,
       providerMsgReferenceId: input.appointmentId,
       amount: Math.round(input.amount),
+      paymentMethod: input.paymentMethod || input.payment?.method || "",
       description: input.description,
       customerName: input.customerName,
       customerPhone: input.customerPhone || "",
     },
     update: {
       amount: Math.round(input.amount),
+      paymentMethod: input.paymentMethod || input.payment?.method || "",
       description: input.description,
       customerName: input.customerName,
       customerPhone: input.customerPhone || "",
@@ -160,6 +170,14 @@ export async function issueClinicReceipt(input: IssueReceiptInput) {
       payment: paymentOf(input),
     })
     const saved = await saveIssued(row.id, issued)
+    const method = input.paymentMethod || input.payment?.method || ""
+    if (saved.status === "created" && (input.kind === "deposit" || input.kind === "balance") && method) {
+      await saveAppointmentPaymentMethod({
+        appointmentId: input.appointmentId,
+        kind: input.kind,
+        method,
+      }).catch(() => undefined)
+    }
     const notified = saved.status === "created" ? await notifyCustomer(input, issued) : false
     return { ...present(saved, false), whatsappSent: notified }
   } catch (error) {

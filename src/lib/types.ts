@@ -63,6 +63,16 @@ export type AppointmentStatus =
 
 export type ClientStanding = "new" | "returning"
 
+export type PaymentMethod = "cash" | "bit" | "paybox" | "wire" | "credit"
+
+export type AppointmentReceipt = {
+  kind: "deposit" | "balance"
+  amount: number
+  method: PaymentMethod
+  documentIndex: number | null
+  linkToOriginal: string
+}
+
 export type Appointment = {
   id: string
   clientId: string
@@ -78,6 +88,9 @@ export type Appointment = {
   depositDue: number
   depositPaid: boolean
   balancePaid: boolean
+  depositPaymentMethod?: PaymentMethod
+  balancePaymentMethod?: PaymentMethod
+  receipts?: AppointmentReceipt[]
   invoiceIssued: boolean
   invoiceNumber?: string
 }

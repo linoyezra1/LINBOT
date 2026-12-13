@@ -18,10 +18,12 @@ import { createSeed } from "@/lib/seed"
 import type { ReminderKind } from "@/lib/rules"
 import type {
   AppData,
+  AppointmentReceipt,
   BookInput,
   Client,
   MediaItem,
   Member,
+  PaymentMethod,
   ProtocolContent,
   Settings,
   SocialPlatform,
@@ -99,6 +101,13 @@ type Store = {
   cancel: (appointmentId: string) => void
   markMissed: (appointmentId: string) => void
   markPaid: (appointmentId: string, kind: "deposit" | "balance", paid?: boolean) => void
+  recordPayment: (input: {
+    appointmentId: string
+    kind: "deposit" | "balance"
+    method: PaymentMethod
+    amount: number
+    receipt?: AppointmentReceipt
+  }) => void
   setAppointmentPrice: (appointmentId: string, price: number) => void
   issueInvoice: (appointmentId: string, receiptLabel?: string) => void
   complete: (appointmentId: string) => void
@@ -159,6 +168,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (!parsed.settings.tiktokUrl) parsed.settings.tiktokUrl = ""
       if (!parsed.settings.coverUrl) parsed.settings.coverUrl = ""
       if (!parsed.settings.logoUrl) parsed.settings.logoUrl = ""
+      parsed.appointments = (parsed.appointments || []).map((item) => ({
+        ...item,
+        receipts: Array.isArray(item.receipts) ? item.receipts : [],
+      }))
       parsed.media = (parsed.media || []).map((item) => ({
         ...item,
         treatmentId:
@@ -500,12 +513,42 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             ...prev,
             appointments: prev.appointments.map((item) => {
               if (item.id !== appointmentId) return item
-              if (kind === "deposit") return { ...item, depositPaid: paid }
-              return { ...item, balancePaid: paid }
+              if (kind === "deposit") return { ...item, depositPaid: paid, depositPaymentMethod: paid ? item.depositPaymentMethod : undefined }
+              return { ...item, balancePaid: paid, balancePaymentMethod: paid ? item.balancePaymentMethod : undefined }
             }),
           }
         })
         toast.success(paid ? "התשלום סומן." : "סימון התשלום הוסר")
+      },
+      recordPayment: (input) => {
+        setData((prev) => {
+          if (!prev) return prev
+          return {
+            ...prev,
+            appointments: prev.appointments.map((item) => {
+              if (item.id !== input.appointmentId) return item
+              const receipts = item.receipts ?? []
+              const receipt = input.receipt
+              const nextReceipts =
+                receipt && !receipts.some((saved) => saved.kind === receipt.kind && saved.documentIndex === receipt.documentIndex && saved.linkToOriginal === receipt.linkToOriginal)
+                  ? [...receipts, receipt]
+                  : receipts
+              const labels = nextReceipts
+                .map((saved) => (saved.documentIndex ? `קבלה ${saved.documentIndex}` : "קבלה"))
+                .filter((label, index, all) => all.indexOf(label) === index)
+              return {
+                ...item,
+                depositPaid: input.kind === "deposit" ? true : item.depositPaid,
+                balancePaid: input.kind === "balance" ? true : item.balancePaid,
+                depositPaymentMethod: input.kind === "deposit" ? input.method : item.depositPaymentMethod,
+                balancePaymentMethod: input.kind === "balance" ? input.method : item.balancePaymentMethod,
+                receipts: nextReceipts,
+                invoiceIssued: nextReceipts.length > 0 || item.invoiceIssued,
+                invoiceNumber: labels.length ? labels.join(" · ") : item.invoiceNumber,
+              }
+            }),
+          }
+        })
       },
       setAppointmentPrice: (appointmentId, price) => {
         const amount = Number.isFinite(price) ? Math.max(0, price) : 0

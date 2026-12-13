@@ -8,6 +8,7 @@ import { PageBody, PageHeader } from "@/components/app-shell"
 import { MEDIA_TONES, StatusBadge } from "@/components/badges"
 import { BookDialog } from "@/components/book-dialog"
 import { SocialIcon } from "@/components/social-icons"
+import { AppointmentPayCard } from "@/components/appointment-pay-card"
 import { Field } from "@/components/field"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -16,11 +17,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
-import { DAY_NAMES, formatDateOnly, formatMoney, formatTime, formatWhen, startOfDay } from "@/lib/format"
-import { balanceDue, paymentLabel, treatmentOf } from "@/lib/rules"
+import { DAY_NAMES, formatDateOnly, formatTime, formatWhen, startOfDay } from "@/lib/format"
+import { treatmentOf } from "@/lib/rules"
 import { useApp } from "@/lib/store"
 import type { AppData, Appointment, MediaItem, SocialPlatform, SocialPost } from "@/lib/types"
-import { receiptLabel, requestReceipt } from "@/lib/smartbee/browser"
 import { isPublicMediaUrl, uploadPublicMedia } from "@/lib/upload-media"
 import { cn } from "@/lib/utils"
 
@@ -35,7 +35,7 @@ const PHASES: Record<MediaItem["phase"], string> = {
 }
 
 export function ClientFileView({ id }: { id: string }) {
-  const { data, saveClient, addMedia, updateMedia, deleteMedia, publish, issueInvoice, markPaid, setAppointmentPrice } = useApp()
+  const { data, saveClient, addMedia, updateMedia, deleteMedia, publish } = useApp()
   const client = data.clients.find((item) => item.id === id)
   const [bookOpen, setBookOpen] = useState(false)
   const [publishOpen, setPublishOpen] = useState(false)
@@ -162,58 +162,29 @@ export function ClientFileView({ id }: { id: string }) {
               </article>
             ))}
           </TabsContent>
-          <TabsContent value="pay" className="space-y-2 pt-3">
+          <TabsContent value="pay" className="space-y-3 pt-3" dir="rtl">
+            <div>
+              <div className="flex items-center gap-2 text-sm font-medium text-primary">
+                <span className="h-px w-6 bg-primary/40" /> כספים וקבלות
+              </div>
+              <h2 className="mt-1 text-lg font-semibold tracking-tight">תשלומים וקבלות</h2>
+              <p className="text-sm text-muted-foreground">מקדמה, יתרה וקבלות של {client.name}.</p>
+            </div>
             {appointments.map((appointment) => {
               const treatment = treatmentOf(data, appointment.treatmentId)
               return (
-                <article key={appointment.id} className="rounded-xl bg-card p-3 ring-1 ring-foreground/10">
-                  <p className="text-sm font-medium">{treatment?.name}</p>
-                  <p className="text-xs text-muted-foreground">{formatWhen(appointment.start)}</p>
-                  <p className="mt-2 text-sm">
-                    מקדמה {formatMoney(appointment.depositDue)} · יתרה {formatMoney(balanceDue(appointment))}
-                  </p>
-                  <Field label="מחיר לתור הזה">
-                    <Input
-                      type="number"
-                      value={appointment.price}
-                      onChange={(event) => setAppointmentPrice(appointment.id, Number(event.target.value))}
-                    />
-                  </Field>
-                  <p className="text-xs text-muted-foreground">{paymentLabel(appointment)}</p>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <Button type="button" size="sm" variant="outline" onClick={() => markPaid(appointment.id, "deposit", !appointment.depositPaid)}>
-                      {appointment.depositPaid ? "ביטול מקדמה" : "סימון מקדמה"}
-                    </Button>
-                    <Button type="button" size="sm" variant="outline" onClick={() => markPaid(appointment.id, "balance", !appointment.balancePaid)}>
-                      {appointment.balancePaid ? "ביטול יתרה" : "סימון יתרה"}
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => {
-                        if (!appointment.depositPaid && !appointment.balancePaid) {
-                          toast.error("אפשר להפיק קבלה רק אחרי שסומן תשלום.")
-                          return
-                        }
-                        const paidAmount =
-                          (appointment.depositPaid ? appointment.depositDue : 0) + (appointment.balancePaid ? balanceDue(appointment) : 0)
-                        void requestReceipt({
-                          tenantId: data.settings.tenantId,
-                          appointmentId: appointment.id,
-                          clientId: client.id,
-                          kind: "paid",
-                          customerName: client.name,
-                          customerPhone: client.phone,
-                          description: treatment?.name || "טיפול",
-                          amount: paidAmount,
-                        })
-                          .then((receipt) => issueInvoice(appointment.id, receiptLabel(receipt)))
-                          .catch((error: unknown) => toast.error(error instanceof Error ? error.message : "הפקת הקבלה נכשלה."))
-                      }}
-                    >
-                      {appointment.invoiceIssued ? appointment.invoiceNumber : "הפק קבלה"}
-                    </Button>
+                <article key={appointment.id} className="rounded-xl border border-border bg-white p-4 shadow-[0_2px_12px_rgba(54,42,50,0.025)] sm:p-5">
+                  <div className="mb-3 flex flex-wrap items-center gap-2">
+                    <h3 className="text-base font-semibold">{treatment?.name || "טיפול"}</h3>
+                    <span className="rounded-md bg-[#f3eff3] px-2 py-1 text-[11px] font-medium text-primary">{formatWhen(appointment.start)}</span>
                   </div>
+                  <AppointmentPayCard
+                    appointment={appointment}
+                    customerName={client.name}
+                    customerPhone={client.phone}
+                    treatmentName={treatment?.name || "טיפול"}
+                    tenantId={data.settings.tenantId}
+                  />
                 </article>
               )
             })}

@@ -24,6 +24,7 @@ export async function requestReceipt(input: {
   description: string
   amount: number
   payment?: ReceiptPayment
+  paymentMethod?: string
 }) {
   const response = await fetch("/api/receipts", {
     method: "POST",
