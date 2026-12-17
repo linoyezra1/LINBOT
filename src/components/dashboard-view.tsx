@@ -135,6 +135,7 @@ export function DashboardView() {
                     <p className="truncate text-sm font-medium">{client?.name}</p>
                     <p className="truncate text-xs text-muted-foreground">
                       {treatment?.name} · {label}
+                      {appointment.source === "whatsapp" ? " · וואטסאפ" : ""}
                       {treatment ? ` · ${seriesLabel(appointment.seriesIndex, treatment.protocol)}` : ""}
                     </p>
                   </div>

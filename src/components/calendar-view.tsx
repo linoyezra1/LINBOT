@@ -158,6 +158,7 @@ export function CalendarView() {
                             <span className="block truncate text-[10px]">
                               {pending ? "ממתין להצהרה · " : ""}
                               {treatment?.name}
+                              {item.source === "whatsapp" ? " · וואטסאפ" : ""}
                             </span>
                           </button>
                           {bufferHeight > 6 ? (

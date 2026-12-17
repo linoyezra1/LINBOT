@@ -27,7 +27,7 @@ export type AppointmentSync = {
     price?: number
     active?: boolean
   }
-  appointment: { id: string; start: string; durationMin: number; status: string }
+  appointment: { id: string; start: string; durationMin: number; status: string; source?: string }
 }
 
 function dbStatus(status: string) {
@@ -111,6 +111,8 @@ export async function saveSyncedAppointment(input: AppointmentSync) {
   const protectedStatus = existing && ["CONFIRMED", "RESCHEDULING"].includes(existing.status) && status === "RESERVED"
   const nextStatus = protectedStatus ? existing.status : status
   const durationMin = input.appointment.durationMin || input.treatment.durationMin
+  const source = input.appointment.source === "whatsapp" ? "whatsapp" : "desk"
+  const isNew = !existing
 
   let saved: AppointmentRow
   try {
@@ -124,6 +126,7 @@ export async function saveSyncedAppointment(input: AppointmentSync) {
         start,
         durationMin,
         status: nextStatus,
+        source,
       },
       update: {
         start,
@@ -153,6 +156,7 @@ export async function saveSyncedAppointment(input: AppointmentSync) {
             start,
             durationMin,
             status: nextStatus,
+            source,
           },
           update: { start, durationMin, status: nextStatus, treatmentId: input.treatment.id },
           include: appointmentInclude,
@@ -161,6 +165,10 @@ export async function saveSyncedAppointment(input: AppointmentSync) {
 
   if ((nextStatus === "RESERVED" || nextStatus === "CONFIRMED") && start.getTime() > Date.now() - 5 * 60 * 1000) {
     await sendBookedTemplate(saved)
+    if (isNew) {
+      const via = saved.source === "whatsapp" ? "נקבע מוואטסאפ" : "נקבע מהיומן"
+      await notifyManager(saved, "manager_booked", managerNoticeText(saved, "נקבע תור חדש", via))
+    }
   }
   return saved
 }
@@ -286,6 +294,78 @@ export function appointmentWhen(start: Date) {
   return { date: formatDateIL(start), time: formatTimeIL(start) }
 }
 
+const HEBREW_DAYS = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"]
+
+function displayPhone(value: string) {
+  const digits = phoneKey(value)
+  if (digits.startsWith("972") && digits.length > 3) return `0${digits.slice(3)}`
+  return value.replace(/^whatsapp:/i, "") || digits
+}
+
+function managerPhoneOf(appointment: AppointmentRow) {
+  return appointment.clinic.managerPhone || process.env.CLINIC_MANAGER_WHATSAPP || ""
+}
+
+function managerNoticeText(appointment: AppointmentRow, lead: string, suffix = "") {
+  const when = appointmentWhen(appointment.start)
+  const day = HEBREW_DAYS[jerusalemWeekday(appointment.start)] || ""
+  const tail = suffix ? ` — ${suffix}` : ""
+  return `${lead}: ${appointment.client.name} (${displayPhone(appointment.client.phone)}), יום ${day}, תאריך ${when.date} בשעה ${when.time}, טיפול: ${appointment.treatment.name}${tail}`
+}
+
+function managerVariables(appointment: AppointmentRow) {
+  const when = appointmentWhen(appointment.start)
+  return {
+    "1": appointment.client.name,
+    "2": displayPhone(appointment.client.phone),
+    "3": HEBREW_DAYS[jerusalemWeekday(appointment.start)] || "",
+    "4": when.date,
+    "5": when.time,
+    "6": appointment.treatment.name,
+  }
+}
+
+async function notifyManager(appointment: AppointmentRow, kind: "manager_booked" | "manager_reminder_2h", text: string) {
+  const phone = managerPhoneOf(appointment)
+  if (!phone) {
+    console.warn("[whatsapp:manager] skipped, no manager phone", { kind, appointmentId: appointment.id })
+    return
+  }
+  const claimed = await claimReminder(appointment.id, kind)
+  if (!claimed) return
+  const contentSid =
+    kind === "manager_booked"
+      ? process.env.TWILIO_CONTENT_MANAGER_BOOKED || ""
+      : process.env.TWILIO_CONTENT_MANAGER_REMINDER_2H || ""
+  let delivered = false
+  if (contentSid) {
+    const sent = await sendContentTemplate({ to: phone, contentSid, variables: managerVariables(appointment) })
+    delivered = sent.ok
+    if (!sent.ok) {
+      console.error("[whatsapp:manager] template failed", {
+        kind,
+        appointmentId: appointment.id,
+        status: sent.status || 0,
+        errorCode: sent.errorCode || "",
+        detail: sent.detail.slice(0, 500),
+      })
+    }
+  } else {
+    console.warn("[whatsapp:manager] no content sid, sending text", { kind, appointmentId: appointment.id })
+  }
+  if (!delivered) {
+    delivered = await sendTextMessage(phone, text)
+    if (!delivered) {
+      console.error("[whatsapp:manager] text failed", { kind, appointmentId: appointment.id, to: phone })
+    }
+  }
+  if (!delivered) {
+    await releaseReminder(appointment.id, kind)
+    return
+  }
+  console.log("[whatsapp:manager] sent", { kind, appointmentId: appointment.id })
+}
+
 export function feeText(appointment: AppointmentRow) {
   return feeOf(appointment.treatment)
 }
@@ -357,6 +437,7 @@ export async function bookReplacement(input: {
       start: input.start,
       durationMin: input.source.durationMin,
       status: "RESERVED",
+      source: "whatsapp",
     },
     include: appointmentInclude,
   })
@@ -365,6 +446,7 @@ export async function bookReplacement(input: {
     data: { botStep: "idle", pendingDate: "", activeAppointmentId: created.id, selectedTreatmentId: "" },
   })
   const notified = await sendBookedTemplate(created)
+  await notifyManager(created, "manager_booked", managerNoticeText(created, "נקבע תור חדש", "נקבע מוואטסאפ"))
   return { ok: true as const, appointment: created, notified }
 }
 
@@ -429,6 +511,7 @@ export async function sweepReminders(now = new Date()) {
           "5": encodeURIComponent(address),
         },
       })
+      await notifyManager(appointment, "manager_reminder_2h", managerNoticeText(appointment, "תזכורת שעתיים לפני התור"))
     }
   }
 }
@@ -502,9 +585,11 @@ export async function clinicFeed(tenantId: string) {
       clientPhone: item.client.phone,
       treatmentId: item.treatmentId,
       treatmentName: item.treatment.name,
+      price: item.treatment.price,
       start: item.start.toISOString(),
       durationMin: item.durationMin,
       status: item.status,
+      source: item.source === "whatsapp" ? "whatsapp" : "desk",
     })),
     notices: notices.map((item) => ({
       id: item.id,
@@ -658,6 +743,7 @@ export async function bookNewAppointment(input: {
       start: input.start,
       durationMin: input.durationMin,
       status: "RESERVED",
+      source: "whatsapp",
     },
     include: appointmentInclude,
   })
@@ -666,6 +752,7 @@ export async function bookNewAppointment(input: {
     data: { botStep: "idle", pendingDate: "", activeAppointmentId: created.id, selectedTreatmentId: "" },
   })
   const notified = await sendBookedTemplate(created)
+  await notifyManager(created, "manager_booked", managerNoticeText(created, "נקבע תור חדש", "נקבע מוואטסאפ"))
   return { ok: true as const, appointment: created, notified }
 }
 

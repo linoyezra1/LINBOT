@@ -154,6 +154,16 @@ export async function sendTextMessage(to: string, text: string) {
       Body: text,
     }),
   })
+  if (!response.ok) {
+    const detail = await response.text()
+    const parts = twilioErrorParts(detail)
+    console.error("[whatsapp:text] failed", {
+      status: response.status,
+      errorCode: parts.errorCode,
+      to: address,
+      detail: parts.message.slice(0, 500),
+    })
+  }
   return response.ok
 }
 

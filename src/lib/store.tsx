@@ -15,7 +15,7 @@ import {
   sendClientText,
 } from "@/lib/flow"
 import { createSeed } from "@/lib/seed"
-import type { ReminderKind } from "@/lib/rules"
+import { visitPlan, type ReminderKind } from "@/lib/rules"
 import type {
   AppData,
   AppointmentReceipt,
@@ -37,6 +37,38 @@ import { cancellationFeeTextOf, protocolFieldsFromGlobal } from "@/lib/treatment
 import { publishAppointment, publishCatalog, publishPortfolio } from "@/lib/whatsapp/publish-client"
 
 const KEY = "linbot-clinic-v1"
+
+function displayPhone(value: string) {
+  const digits = String(value || "").replace(/\D/g, "")
+  const local = digits.startsWith("972") ? `0${digits.slice(3)}` : digits
+  return local || value.replace(/^whatsapp:/i, "")
+}
+
+function ensureFeedClient(
+  clients: Client[],
+  item: { clientId: string; clientName: string; clientPhone: string },
+) {
+  const name = item.clientName.trim() || "לקוחה"
+  const phone = displayPhone(item.clientPhone)
+  const found = clients.find((client) => client.id === item.clientId)
+  if (!found) return { clients: [...clients, { id: item.clientId, name, phone, notes: "" }], changed: true }
+  if (found.name === name && found.phone === phone) return { clients, changed: false }
+  if (found.name && found.name !== "יקרה" && found.phone) return { clients, changed: false }
+  return {
+    clients: clients.map((client) =>
+      client.id === item.clientId ? { ...client, name: client.name === "יקרה" || !client.name ? name : client.name, phone: client.phone || phone } : client,
+    ),
+    changed: true,
+  }
+}
+
+function seriesCount(appointments: { id: string; clientId: string; treatmentId: string; status: string }[], clientId: string, treatmentId: string, appointmentId: string) {
+  return (
+    appointments.filter(
+      (item) => item.id !== appointmentId && item.clientId === clientId && item.treatmentId === treatmentId && item.status !== "cancelled",
+    ).length + 1
+  )
+}
 
 function numberOr(value: number | undefined, fallback: number | undefined, hard: number) {
   if (typeof value === "number" && !Number.isNaN(value)) return value
@@ -259,33 +291,64 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           clientName: string
           clientPhone: string
           treatmentId: string
+          treatmentName?: string
+          price?: number
           start: string
           durationMin: number
           status: string
+          source?: "whatsapp" | "desk"
         }[]
         notices?: { id: string; clientId: string; appointmentId: string; body: string; createdAt: string }[]
       }
       setData((prev) => {
         if (!prev) return prev
         let appointments = prev.appointments
+        let clients = prev.clients
         let alerts = prev.alerts
         let changed = false
         for (const item of body.appointments || []) {
           const localStatus = item.status === "CONFIRMED" ? "confirmed" : item.status === "RESCHEDULING" || item.status === "CANCELLED" ? "cancelled" : item.status === "RESERVED" ? "reserved" : ""
           if (!localStatus) continue
+          const clientWasMissing = !clients.some((client) => client.id === item.clientId)
+          const ensured = ensureFeedClient(clients, item)
+          if (ensured.changed) {
+            clients = ensured.clients
+            changed = true
+          }
+          const treatment = prev.treatments.find((entry) => entry.id === item.treatmentId)
           const existing = appointments.find((appointment) => appointment.id === item.id)
           if (existing) {
-            if (existing.status === localStatus) continue
-            appliedFromServer.current.add(`${item.id}:${localStatus}`)
-            appointments = appointments.map((appointment) => (appointment.id === item.id ? { ...appointment, status: localStatus } : appointment))
-            changed = true
+            let next = existing
+            if (existing.status !== localStatus) {
+              appliedFromServer.current.add(`${item.id}:${localStatus}`)
+              next = { ...next, status: localStatus }
+            }
+            if (item.source === "whatsapp" && next.source !== "whatsapp") next = { ...next, source: "whatsapp" }
+            const unpaid = next.price === 0 && next.depositDue === 0 && !next.depositPaid && !next.balancePaid
+            if (treatment && unpaid && (item.source === "whatsapp" || clientWasMissing)) {
+              const plan = visitPlan({ ...prev, clients, appointments }, item.clientId, treatment, new Date(item.start))
+              next = {
+                ...next,
+                durationMin: item.durationMin || plan.durationMin,
+                bufferMin: treatment.bufferMin,
+                price: plan.price,
+                depositDue: treatment.depositAmount,
+                standing: plan.standing,
+                seriesIndex: seriesCount(appointments, item.clientId, item.treatmentId, item.id),
+              }
+            }
+            if (next !== existing) {
+              appointments = appointments.map((appointment) => (appointment.id === item.id ? next : appointment))
+              changed = true
+            }
             continue
           }
           if (localStatus === "cancelled") continue
           if (deletedClients.current.has(item.clientId)) continue
-          const staffId = prev.staff[0]?.id
+          const staffId = prev.staff.find((person) => person.treatmentIds.includes(item.treatmentId))?.id || prev.staff[0]?.id
           if (!staffId) continue
           appliedFromServer.current.add(`${item.id}:reserved`)
+          const plan = treatment ? visitPlan({ ...prev, clients, appointments }, item.clientId, treatment, new Date(item.start)) : null
           appointments = [
             ...appointments,
             {
@@ -295,15 +358,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               treatmentId: item.treatmentId,
               start: item.start,
               status: "reserved",
-              seriesIndex: 1,
-              standing: "returning",
-              durationMin: item.durationMin,
-              bufferMin: 0,
-              price: 0,
-              depositDue: 0,
+              seriesIndex: seriesCount(appointments, item.clientId, item.treatmentId, item.id),
+              standing: plan?.standing || "new",
+              durationMin: item.durationMin || plan?.durationMin || 60,
+              bufferMin: treatment?.bufferMin || 0,
+              price: plan?.price ?? item.price ?? 0,
+              depositDue: treatment?.depositAmount || 0,
               depositPaid: false,
               balancePaid: false,
               invoiceIssued: false,
+              receipts: [],
+              source: item.source === "whatsapp" ? "whatsapp" : "desk",
             },
           ]
           changed = true
@@ -324,9 +389,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           ]
           changed = true
         }
-        return changed ? { ...prev, appointments, alerts } : prev
+        return changed ? { ...prev, appointments, clients, alerts } : prev
       })
     }
+    void pull().catch(() => undefined)
     const timer = window.setInterval(() => {
       void pull().catch(() => undefined)
     }, 30000)

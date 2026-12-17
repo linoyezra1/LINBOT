@@ -5,7 +5,7 @@ import { AppointmentPayCard } from "@/components/appointment-pay-card"
 import { StatusBadge, seriesLabel } from "@/components/badges"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { formatWhen } from "@/lib/format"
+import { addMinutes, formatTime, formatWhen } from "@/lib/format"
 import { calendarLabel, clientOf, treatmentOf } from "@/lib/rules"
 import { useApp } from "@/lib/store"
 import { cn } from "@/lib/utils"
@@ -23,11 +23,12 @@ export function AppointmentDialog({
   const client = appointment ? clientOf(data, appointment.clientId) : undefined
   const staffName = appointment ? calendarLabel(data, appointment.staffId) : ""
   const declaration = appointment ? data.declarations.find((item) => item.appointmentId === appointment.id) : undefined
+  const end = appointment ? addMinutes(new Date(appointment.start), appointment.durationMin || treatment?.durationMin || 60) : null
 
   return (
     <Dialog open={!!appointment} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-h-[85dvh] overflow-y-auto">
-        {appointment && treatment && client ? (
+        {appointment && client ? (
           <>
             <DialogHeader>
               <DialogTitle>{client.name}</DialogTitle>
@@ -35,19 +36,24 @@ export function AppointmentDialog({
             <div className="space-y-3 text-sm">
               <div className="flex flex-wrap items-center gap-2">
                 <StatusBadge status={appointment.status} />
-                <span className="text-muted-foreground">{seriesLabel(appointment.seriesIndex, treatment.protocol)}</span>
+                {treatment ? <span className="text-muted-foreground">{seriesLabel(appointment.seriesIndex, treatment.protocol)}</span> : null}
               </div>
               <p>
-                {treatment.name} · {formatWhen(appointment.start)} · {staffName}
+                {treatment?.name || "טיפול"} · {formatWhen(appointment.start)}
+                {end ? `–${formatTime(end.toISOString())}` : ""} · {staffName}
               </p>
               <p className="text-muted-foreground">
+                {client.phone ? `${client.phone} · ` : ""}
                 {appointment.standing === "new" ? "לקוחה חדשה" : "לקוחה חוזרת"} · {appointment.durationMin} דק׳ + {appointment.bufferMin} דק׳ התארגנות
               </p>
+              {appointment.source === "whatsapp" ? (
+                <p className="rounded-lg bg-secondary px-3 py-2 text-xs">נקבע על ידי הלקוחה מהוואטסאפ</p>
+              ) : null}
               <AppointmentPayCard
                 appointment={appointment}
                 customerName={client.name}
                 customerPhone={client.phone}
-                treatmentName={treatment.name}
+                treatmentName={treatment?.name || "טיפול"}
                 tenantId={data.settings.tenantId}
               />
               <p className="text-xs text-muted-foreground">הקבלה יוצאת רק על סכום המקדמה או רק על היתרה. בתשלום מהקישור היא נשלחת ללקוחה בוואטסאפ.</p>
@@ -56,7 +62,7 @@ export function AppointmentDialog({
                   ? "התור ממתין. הוא נקבע רק אחרי שהמטופלת מאשרת את פרוטוקול האיסורים."
                   : declaration
                     ? `פרוטוקול האיסורים אושר ב־${formatWhen(declaration.signedAt)}${declaration.notes ? ` · צוין: ${declaration.notes}` : ""}.`
-                    : treatment.protocol === "micropigmentation"
+                    : treatment?.protocol === "micropigmentation"
                       ? "אין אישור שמור לפרוטוקול האיסורים."
                       : "טיפול שוטף, בלי פרוטוקול איסורים."}
               </p>
@@ -80,6 +86,8 @@ export function AppointmentDialog({
               </div>
             </div>
           </>
+        ) : appointment ? (
+          <p className="text-sm">פרטי הלקוחה עדיין נטענים. רענני את היומן בעוד רגע.</p>
         ) : null}
       </DialogContent>
     </Dialog>

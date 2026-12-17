@@ -92,6 +92,7 @@ export async function publishAppointment(data: AppData, appointmentId: string) {
         start: appointment.start,
         durationMin: appointment.durationMin,
         status: appointment.status,
+        source: appointment.source || "desk",
       },
     }),
   })

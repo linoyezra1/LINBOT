@@ -117,6 +117,7 @@ model ClinicAppointment {
   start       DateTime
   durationMin Int             @default(60)
   status                String   @default("RESERVED")
+  source                String   @default("desk")
   depositPaymentMethod  String   @default("")
   balancePaymentMethod  String   @default("")
   createdAt             DateTime @default(now())

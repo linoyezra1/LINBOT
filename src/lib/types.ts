@@ -93,6 +93,7 @@ export type Appointment = {
   receipts?: AppointmentReceipt[]
   invoiceIssued: boolean
   invoiceNumber?: string
+  source?: "whatsapp" | "desk"
 }
 
 export type MediaItem = {
