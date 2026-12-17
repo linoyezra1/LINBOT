@@ -24,14 +24,14 @@ import {
   upcomingAppointment,
   withinHours,
 } from "@/lib/whatsapp/clinic"
-import { emptyTwiml, MAIN_MENU_CONTENT_SID, menuFallbackTwiml, portfolioTwiml, publicOrigin, sendContentAttempts, sendListPicker, sendTextMessage, twimlMessages } from "@/lib/whatsapp/content"
+import { emptyTwiml, MAIN_MENU_CONTENT_SID, menuFallbackTwiml, portfolioTwiml, publicOrigin, sendContentAttempts, sendTextMessage, twimlMessages } from "@/lib/whatsapp/content"
 import { jerusalemParts } from "@/lib/whatsapp/time"
 import { customerLine, noteInbound, noteOutbound, twimlBodies, withTranscript } from "@/lib/whatsapp/transcript"
 
 const HEALTH_NOTE =
   "שימי לב: לפני כל טיפול מיקרובליידינג אנו ממלאות הצהרת בריאות מחדש כדי לוודא ששום דבר לא השתנה מאז הפעם הקודמת. לחצי כאן למילוי מהיר לפני ההגעה:"
 
-const OPEN_STEPS = new Set(["choose_day", "choose_time", "fee_choice", "change_choice", "collect_name", "choose_appointment", "pick_reschedule", "portfolio_interest", "WAITING_FOR_QUESTION"])
+const OPEN_STEPS = new Set(["choose_treatment", "choose_day", "choose_time", "fee_choice", "change_choice", "collect_name", "choose_appointment", "pick_reschedule", "portfolio_interest", "WAITING_FOR_QUESTION"])
 
 export async function replyToWhatsapp(input: {
   from: string
@@ -40,6 +40,8 @@ export async function replyToWhatsapp(input: {
   buttonPayload: string
   buttonText: string
   listId: string
+  listTitle?: string
+  interactive?: string
   mediaUrl?: string
 }) {
   const clinic = await clinicForDestination(input.to)
@@ -59,22 +61,25 @@ async function dispatchReply(input: {
   buttonPayload: string
   buttonText: string
   listId: string
+  listTitle?: string
+  interactive?: string
   mediaUrl?: string
 }) {
   const clinic = await clinicForDestination(input.to)
   const client = await ensureClient(input.from, clinic.tenantId)
-  const choice = (input.listId || input.buttonPayload || "").trim()
   const text = (input.body || input.buttonText || "").trim()
+  const choice = resolveChoice(input, client.botStep)
   const upcoming = await upcomingAppointment(client.id)
   const manager = clinic.managerName || process.env.CLINIC_MANAGER_NAME || "אורטל"
+  console.log("[whatsapp:choice]", { choice, text, step: client.botStep })
 
   if (isMenuWord(text) || choice === "MENU_MAIN") return showMenu(client.phone, client.id, greetingName(client.name), manager, clinic.name)
 
   if (choice.startsWith("SELECT_TREATMENT_")) return selectTreatment(client.id, client.name, choice.slice("SELECT_TREATMENT_".length), clinic.hoursJson)
   if (choice.startsWith("SELECT_APPOINTMENT_")) return selectAppointment(choice.slice("SELECT_APPOINTMENT_".length), client.botStep)
-  if (choice === "MENU_BOOK_APPOINTMENT") return sendTreatmentList(client.phone, clinic.tenantId, clinic.name)
-  if (choice === "MENU_MY_APPOINTMENTS") return sendMyAppointments(client.id, client.phone)
-  if (choice === "MENU_CANCEL_RESCHEDULE") return beginCancel(client.id, client.phone)
+  if (choice === "MENU_BOOK_APPOINTMENT") return sendTreatmentList(client.id, clinic.tenantId, clinic.name)
+  if (choice === "MENU_MY_APPOINTMENTS") return sendMyAppointments(client.id)
+  if (choice === "MENU_CANCEL_RESCHEDULE") return beginCancel(client.id)
   if (choice === "MENU_ASK_MANAGER") return askManagerPrompt(client.id, manager)
   if (choice === "MENU_PORTFOLIO") return sendPortfolio(client.id, clinic.tenantId, clinic.name, clinic.portfolioUrl)
 
@@ -97,10 +102,11 @@ async function dispatchReply(input: {
   }
   if (client.botStep === "change_choice") return answerChangeChoice(client.id, client.activeAppointmentId, text, clinic.hoursJson)
   if (client.botStep === "WAITING_FOR_QUESTION") return receiveQuestion(client, clinic.tenantId, clinic.managerPhone, manager, text)
+  if (client.botStep === "choose_treatment") return chooseTreatment(client.id, client.name, text, clinic.tenantId, clinic.hoursJson)
   if (client.botStep === "collect_name") return receiveName(client.id, text, clinic.hoursJson)
   if (client.botStep === "portfolio_interest") return portfolioFollowUp(client.id, client.name, text, clinic.tenantId, clinic.hoursJson)
   if (client.botStep === "choose_appointment" || client.botStep === "pick_reschedule") {
-    return twimlMessages(["בחרי תור מהרשימה שנשלחה, או כתבי תפריט."])
+    return chooseListedAppointment(client.id, client.botStep, text, choice)
   }
   if (client.botStep === "choose_day") return chooseDay(client.id, client.activeAppointmentId, text, clinic.hoursJson)
   if (client.botStep === "choose_time") {
@@ -121,39 +127,23 @@ async function showMenu(phone: string, clientId: string, firstName: string, mana
     noteOutbound(phone, menuTranscript(firstName, manager, clinicName))
     return emptyTwiml()
   }
-  const listed = await sendListPicker({
-    to: phone,
-    body: `היי ${firstName}, כאן ${clinicName}. איך אפשר לעזור?`,
-    button: "בחרי פעולה",
-    items: [
-      { id: "MENU_BOOK_APPOINTMENT", title: "קביעת תור חדש", description: "בחירת טיפול ומועד" },
-      { id: "MENU_MY_APPOINTMENTS", title: "התורים הקרובים שלי", description: "התורים שרשומים על המספר" },
-      { id: "MENU_CANCEL_RESCHEDULE", title: "ביטול או שינוי תור", description: "לפי מדיניות הביטולים" },
-      { id: "MENU_ASK_MANAGER", title: questionTitle(manager), description: "נחזור אלייך בהקדם" },
-      { id: "MENU_PORTFOLIO", title: "אשמח לראות תיק עבודות", description: "תמונות מהטיפולים" },
-    ],
-  })
-  if (listed) return emptyTwiml()
+  console.error("[whatsapp:menu] template failed", { status: sent.status || 0, errorCode: sent.errorCode || "", detail: sent.detail.slice(0, 500) })
   return menuFallbackTwiml(manager)
 }
 
-async function sendTreatmentList(phone: string, tenantId: string, clinicName: string) {
+async function sendTreatmentList(clientId: string, tenantId: string, clinicName: string) {
   const treatments = await activeTreatments(tenantId)
-  if (!treatments.length) return twimlMessages([`ב${clinicName} עדיין אין טיפולים פעילים לקביעה. כתבי תפריט כדי לחזור.`])
-  const sent = await sendListPicker({
-    to: phone,
-    body: "איזה טיפול לקבוע?",
-    button: "הטיפולים",
-    items: treatments.slice(0, 10).map((treatment) => ({
-      id: `SELECT_TREATMENT_${treatment.id}`,
-      title: treatment.name,
-      description: `${treatment.price} ₪ · ${treatment.durationMin} דק׳`,
-    })),
-  })
-  if (sent) return emptyTwiml()
-  return twimlMessages([
-    `הטיפולים: ${treatments.map((treatment) => `${treatment.name} (${treatment.price} ₪, ${treatment.durationMin} דק׳)`).join(", ")}.`,
-  ])
+  if (!treatments.length) return twimlMessages([`ב${clinicName || "קליניקה"} עדיין אין טיפולים פעילים לקביעה. כתבי תפריט כדי לחזור.`])
+  await setConversation(clientId, "choose_treatment")
+  const lines = treatments.slice(0, 10).map((treatment, index) => `${index + 1}. ${treatment.name} — ${treatment.price} ₪, ${treatment.durationMin} דק׳`)
+  return twimlMessages([`איזה טיפול לקבוע?\n${lines.join("\n")}\nכתבי את המספר או את שם הטיפול.`])
+}
+
+async function chooseTreatment(clientId: string, name: string, text: string, tenantId: string, hoursJson: string) {
+  const treatments = await activeTreatments(tenantId)
+  const picked = pickNumbered(text, treatments, (item) => item.name)
+  if (!picked) return twimlMessages(["לא זיהיתי את הטיפול. כתבי את המספר מהרשימה, או תפריט."])
+  return selectTreatment(clientId, name, picked.id, hoursJson)
 }
 
 async function selectTreatment(clientId: string, name: string, treatmentId: string, hoursJson: string) {
@@ -162,28 +152,12 @@ async function selectTreatment(clientId: string, name: string, treatmentId: stri
   return dayPrompt(hoursJson)
 }
 
-async function sendMyAppointments(clientId: string, phone: string) {
+async function sendMyAppointments(clientId: string) {
   const rows = await futureAppointments(clientId)
   if (!rows.length) return twimlMessages(["אין כרגע תורים קרובים הרשומים על המספר הזה. כתבי תפריט כדי לקבוע תור חדש."])
   if (rows.length === 1) return appointmentCard(rows[0])
-  const sent = await sendListPicker({
-    to: phone,
-    body: "אלה התורים הקרובים. בחרי תור לפרטים.",
-    button: "התורים",
-    items: rows.slice(0, 10).map((item) => {
-      const when = appointmentWhen(item.start)
-      return {
-        id: `SELECT_APPOINTMENT_${item.id}`,
-        title: item.treatment.name,
-        description: `${when.date} ${when.time} · ${statusLabel(item.status)}`,
-      }
-    }),
-  })
-  if (sent) {
-    await setConversation(clientId, "choose_appointment")
-    return emptyTwiml()
-  }
-  return twimlMessages(rows.map((item) => appointmentSummary(item)))
+  await setConversation(clientId, "choose_appointment")
+  return twimlMessages([appointmentLines(rows, "אלה התורים הקרובים. כתבי את המספר לפרטים.")])
 }
 
 async function selectAppointment(appointmentId: string, step: string) {
@@ -194,28 +168,12 @@ async function selectAppointment(appointmentId: string, step: string) {
   return appointmentCard(appointment)
 }
 
-async function beginCancel(clientId: string, phone: string) {
+async function beginCancel(clientId: string) {
   const rows = await futureAppointments(clientId)
   if (!rows.length) return twimlMessages(["אין תור פעיל לשינוי על המספר הזה. כתבי תפריט כדי לקבוע תור חדש."])
   if (rows.length === 1) return startReschedule(rows[0])
-  const sent = await sendListPicker({
-    to: phone,
-    body: "איזה תור לשנות או לבטל?",
-    button: "התורים",
-    items: rows.slice(0, 10).map((item) => {
-      const when = appointmentWhen(item.start)
-      return {
-        id: `SELECT_APPOINTMENT_${item.id}`,
-        title: item.treatment.name,
-        description: `${when.date} ${when.time}`,
-      }
-    }),
-  })
-  if (sent) {
-    await setConversation(clientId, "pick_reschedule")
-    return emptyTwiml()
-  }
-  return startReschedule(rows[0])
+  await setConversation(clientId, "pick_reschedule")
+  return twimlMessages([appointmentLines(rows, "איזה תור לשנות או לבטל? כתבי את המספר.")])
 }
 
 async function sendPortfolio(clientId: string, tenantId: string, studioName: string, portfolioUrl: string) {
@@ -236,13 +194,7 @@ async function portfolioFollowUp(clientId: string, name: string, text: string, t
   const treatments = await activeTreatments(tenantId)
   const hit = treatments.find((item) => text.includes(item.name) || item.name.includes(text))
   if (hit && text.trim().length > 1) return selectTreatment(clientId, name, hit.id, hoursJson)
-  return sendTreatmentList(clientId ? (await clientPhone(clientId)) : "", tenantId, "")
-}
-
-async function clientPhone(clientId: string) {
-  const { prisma } = await import("@/lib/prisma")
-  const client = await prisma.clinicClient.findUnique({ where: { id: clientId } })
-  return client?.phone || ""
+  return sendTreatmentList(clientId, tenantId, "")
 }
 
 async function askManagerPrompt(clientId: string, manager: string) {
@@ -392,7 +344,80 @@ async function chooseTime(
       : { ok: false as const, reason: "taken" as const }
   if (!booked.ok) return twimlMessages(["בשעה הזו כבר יש תור. כתבי שעה אחרת."])
   const when = appointmentWhen(booked.appointment.start)
-  return twimlMessages([`התור נשמר ל-${when.date} בשעה ${when.time}. שלחתי גם אישור עם כפתור הוספה ליומן.`])
+  const link = `${publicOrigin()}/api/calendar/${booked.appointment.id}`
+  if (booked.notified) return twimlMessages([`התור נשמר ל-${when.date} בשעה ${when.time}. שלחתי גם אישור עם פרטי התור.`])
+  return twimlMessages([`התור נשמר ל-${when.date} בשעה ${when.time}. האישור הנפרד לא יצא. להוספה ליומן: ${link}`])
+}
+
+function resolveChoice(
+  input: { listId: string; buttonPayload: string; buttonText: string; body: string; listTitle?: string; interactive?: string },
+  step: string,
+) {
+  const interactive = interactiveId(input.interactive || "")
+  const raw = [input.listId, input.buttonPayload, interactive].map((value) => value.trim()).find(Boolean) || ""
+  const mapped =
+    menuIdFromLabel(raw) || menuIdFromLabel(input.listTitle || "") || menuIdFromLabel(input.buttonText || "")
+  if (mapped && (!step || step === "idle" || /^(MENU_|SELECT_|CONFIRM_|KEEP_|RESCHEDULE_|ACCEPT_)/.test(mapped))) return mapped
+  if (raw) return raw
+  if (step && step !== "idle") return ""
+  return menuIdFromLabel(input.body || "")
+}
+
+function interactiveId(raw: string) {
+  if (!raw) return ""
+  try {
+    const json = JSON.parse(raw) as {
+      id?: string
+      list_reply?: { id?: string }
+      button_reply?: { id?: string }
+      interactive?: { list_reply?: { id?: string }; button_reply?: { id?: string } }
+    }
+    return json.list_reply?.id || json.button_reply?.id || json.interactive?.list_reply?.id || json.interactive?.button_reply?.id || json.id || ""
+  } catch {
+    return ""
+  }
+}
+
+function menuIdFromLabel(value: string) {
+  const text = value.trim()
+  if (/^(MENU_|SELECT_|CONFIRM_|KEEP_|RESCHEDULE_|ACCEPT_)/.test(text)) return text
+  if (text === "MENU_MAIN" || /^תפריט$/i.test(text)) return "MENU_MAIN"
+  if (/קביעת תור/.test(text)) return "MENU_BOOK_APPOINTMENT"
+  if (/תורים הקרובים|התורים שלי/.test(text)) return "MENU_MY_APPOINTMENTS"
+  if (/ביטול או שינוי|שינוי תור/.test(text)) return "MENU_CANCEL_RESCHEDULE"
+  if (/^יש לי שאלה|^שאלה ל/.test(text)) return "MENU_ASK_MANAGER"
+  if (/תיק עבודות/.test(text)) return "MENU_PORTFOLIO"
+  if (/מאשרת הגעה/.test(text)) return "CONFIRM_APPOINTMENT"
+  return ""
+}
+
+function pickNumbered<T>(text: string, rows: T[], label: (row: T) => string) {
+  const value = text.trim()
+  if (/^\d+$/.test(value)) {
+    const number = Number(value)
+    if (number >= 1 && number <= Math.min(rows.length, 10)) return rows[number - 1]
+  }
+  if (value.length < 2) return undefined
+  return rows.find((row) => {
+    const name = label(row)
+    return name.includes(value) || value.includes(name)
+  })
+}
+
+async function chooseListedAppointment(clientId: string, step: string, text: string, choice: string) {
+  if (choice.startsWith("SELECT_APPOINTMENT_")) return selectAppointment(choice.slice("SELECT_APPOINTMENT_".length), step)
+  const rows = await futureAppointments(clientId)
+  const picked = pickNumbered(text, rows, (item) => item.treatment.name)
+  if (!picked) return twimlMessages(["לא זיהיתי את התור. כתבי את המספר מהרשימה, או תפריט."])
+  return selectAppointment(picked.id, step)
+}
+
+function appointmentLines(rows: AppointmentRow[], intro: string) {
+  const lines = rows.slice(0, 10).map((item, index) => {
+    const when = appointmentWhen(item.start)
+    return `${index + 1}. ${item.treatment.name} — ${when.date} ${when.time}`
+  })
+  return `${intro}\n${lines.join("\n")}`
 }
 
 function appointmentCard(appointment: AppointmentRow) {

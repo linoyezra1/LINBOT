@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma"
 import { cancellationFeeTextOf } from "@/lib/treatment-policy"
 import { phoneKey } from "@/lib/whatsapp/phone"
 import { formatDateIL, formatTimeIL, hoursUntil, jerusalemParts, jerusalemWeekday, zonedDate } from "@/lib/whatsapp/time"
-import { BOOKED_CONTENT_SID, publicOrigin, sendContentAttempts, sendContentTemplate } from "@/lib/whatsapp/content"
+import { BOOKED_CONTENT_SID, publicOrigin, sendContentAttempts, sendContentTemplate, sendTextMessage } from "@/lib/whatsapp/content"
 import { saveOutbound } from "@/lib/whatsapp/transcript"
 
 const ACTIVE = ["RESERVED", "CONFIRMED"]
@@ -134,20 +134,29 @@ export async function saveSyncedAppointment(input: AppointmentSync) {
       include: appointmentInclude,
     })
   } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-      saved = await prisma.clinicAppointment.update({
-        where: { id: input.appointment.id },
-        data: {
-          start,
-          durationMin,
-          status: nextStatus,
-          treatmentId: input.treatment.id,
-        },
-        include: appointmentInclude,
-      })
-    } else {
-      throw error
-    }
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") throw error
+    console.warn("[clinic:sync] appointment already exists, updating", { id: input.appointment.id })
+    const current = await prisma.clinicAppointment.findUnique({ where: { id: input.appointment.id } })
+    saved = current
+      ? await prisma.clinicAppointment.update({
+          where: { id: input.appointment.id },
+          data: { start, durationMin, status: nextStatus, treatmentId: input.treatment.id },
+          include: appointmentInclude,
+        })
+      : await prisma.clinicAppointment.upsert({
+          where: { id: input.appointment.id },
+          create: {
+            id: input.appointment.id,
+            tenantId,
+            clientId: input.client.id,
+            treatmentId: input.treatment.id,
+            start,
+            durationMin,
+            status: nextStatus,
+          },
+          update: { start, durationMin, status: nextStatus, treatmentId: input.treatment.id },
+          include: appointmentInclude,
+        })
   }
 
   if ((nextStatus === "RESERVED" || nextStatus === "CONFIRMED") && start.getTime() > Date.now() - 5 * 60 * 1000) {
@@ -172,14 +181,36 @@ export async function sendBookedTemplate(appointment: AppointmentRow) {
     contentSid: BOOKED_CONTENT_SID,
     attempts: [{ ...body, "7": appointment.id }, body],
   })
-  if (!sent.ok) await releaseReminder(appointment.id, "booked")
-  else {
-    await saveOutbound(
-      appointment.client,
-      `היי ${body["1"]}, נקבע עבורך תור ל-${body["2"]} בתאריך ${body["3"]} בשעה ${body["4"]}. שימי לב: במידה ויש שינויים ניתן לעדכן כאן בהודעה עד ${body["5"]} שעות לפני הטיפול. ${body["6"]} מחכה לראותך!\n• הוספה ליומן\n• עדכון / שינוי תור`,
-    )
+  const text = bookedPlainText(appointment)
+  if (!sent.ok) {
+    console.error("[whatsapp:booked] template failed", {
+      status: sent.status || 0,
+      errorCode: sent.errorCode || "",
+      contentSid: BOOKED_CONTENT_SID,
+      detail: sent.detail.slice(0, 500),
+    })
+    const plain = await sendTextMessage(appointment.client.phone, text)
+    if (!plain) {
+      await releaseReminder(appointment.id, "booked")
+      console.error("[whatsapp:booked] text fallback failed", { appointmentId: appointment.id })
+      return false
+    }
+    await saveOutbound(appointment.client, text)
+    return true
   }
-  return sent.ok
+  await saveOutbound(appointment.client, text)
+  return true
+}
+
+function bookedPlainText(appointment: AppointmentRow) {
+  const when = appointmentWhen(appointment.start)
+  const hours = appointment.treatment.cancellationWindowHours || 24
+  return [
+    `היי ${appointment.client.name}, נקבע עבורך תור ל-${appointment.treatment.name} בתאריך ${when.date} בשעה ${when.time}.`,
+    `שימי לב: במידה ויש שינויים ניתן לעדכן כאן בהודעה עד ${hours} שעות לפני הטיפול.`,
+    `${appointment.clinic.name} מחכה לראותך!`,
+    `הוספה ליומן: ${publicOrigin()}/api/calendar/${appointment.id}`,
+  ].join("\n")
 }
 
 async function claimReminder(appointmentId: string, kind: string) {
@@ -322,8 +353,8 @@ export async function bookReplacement(input: {
     where: { id: input.source.clientId },
     data: { botStep: "idle", pendingDate: "", activeAppointmentId: created.id, selectedTreatmentId: "" },
   })
-  await sendBookedTemplate(created)
-  return { ok: true as const, appointment: created }
+  const notified = await sendBookedTemplate(created)
+  return { ok: true as const, appointment: created, notified }
 }
 
 export function withinHours(hoursJson: string, start: Date) {
@@ -407,16 +438,34 @@ async function sendReminder(
   if (appointment.reminders.some((item) => item.kind === kind)) return
   const claimed = await claimReminder(appointment.id, kind)
   if (!claimed) return
-  const sent = await sendContentTemplate(message)
-  if (!sent.ok) {
-    await releaseReminder(appointment.id, kind)
-    return
-  }
   const vars = message.variables
   const text =
     kind === "reminder_2h"
-      ? `היי ${vars["1"]}, תזכורת לתור שלך היום בעוד שעתיים, בשעה ${vars["2"]}, עבור ${vars["3"]}. ${vars["4"]} מחכה לראותך! לניווט מהיר לחצי למטה:\n• ניווט ב-Waze`
-      : `היי ${vars["1"]}, תזכורת לתור שלך מחר, בתאריך ${vars["2"]} בשעה ${vars["3"]}, עבור ${vars["4"]}. ${vars["5"]} מחכה לראותך! נא לאשר הגעה בלחיצה מטה:\n• מאשרת הגעה\n• מבקשת להזיז / לבטל`
+      ? `היי ${vars["1"]}, תזכורת לתור שלך היום בעוד שעתיים, בשעה ${vars["2"]}, עבור ${vars["3"]}. ${vars["4"]} מחכה לראותך!${vars["5"] ? `\nניווט: https://waze.com/ul?q=${vars["5"]}` : ""}`
+      : `היי ${vars["1"]}, תזכורת לתור שלך מחר, בתאריך ${vars["2"]} בשעה ${vars["3"]}, עבור ${vars["4"]}. ${vars["5"]} מחכה לראותך! אפשר לאשר הגעה או לבקש לשנות.`
+  let delivered = false
+  if (!message.contentSid) {
+    console.warn("[whatsapp:reminder] no content sid, sending text", { kind, appointmentId: appointment.id })
+  } else {
+    const sent = await sendContentTemplate(message)
+    delivered = sent.ok
+    if (!sent.ok) {
+      console.error("[whatsapp:reminder] template failed", {
+        kind,
+        status: sent.status || 0,
+        errorCode: sent.errorCode || "",
+        detail: sent.detail.slice(0, 500),
+      })
+    }
+  }
+  if (!delivered) {
+    delivered = await sendTextMessage(message.to, text)
+    if (!delivered) console.error("[whatsapp:reminder] text fallback failed", { kind, appointmentId: appointment.id })
+  }
+  if (!delivered) {
+    await releaseReminder(appointment.id, kind)
+    return
+  }
   await saveOutbound(appointment.client, text)
 }
 
@@ -605,8 +654,8 @@ export async function bookNewAppointment(input: {
     where: { id: input.clientId },
     data: { botStep: "idle", pendingDate: "", activeAppointmentId: created.id, selectedTreatmentId: "" },
   })
-  await sendBookedTemplate(created)
-  return { ok: true as const, appointment: created }
+  const notified = await sendBookedTemplate(created)
+  return { ok: true as const, appointment: created, notified }
 }
 
 export async function cancelAppointment(id: string) {

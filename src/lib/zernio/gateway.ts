@@ -22,7 +22,9 @@ export async function gateway(pathname: string, { method = "GET", body }: { meth
     details?: { existingProfileId?: string }
   }
   if (!response.ok && response.status !== 207) {
-    console.error("[zernio]", method, pathname, response.status, JSON.stringify(json).slice(0, 1500))
+    const line = ["[zernio]", method, pathname, response.status, JSON.stringify(json).slice(0, 1500)]
+    if (response.status === 409) console.warn(...line, "profile already exists")
+    else console.error(...line)
     const error = new Error(json.message || (typeof json.error === "string" ? json.error : "") || `Zernio HTTP ${response.status}`) as Error & {
       status?: number
       body?: unknown

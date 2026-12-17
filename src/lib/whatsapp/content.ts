@@ -51,7 +51,17 @@ export function menuFallbackTwiml(managerName: string) {
   ])
 }
 
-export type ContentSendResult = { ok: boolean; detail: string }
+export type ContentSendResult = { ok: boolean; detail: string; status?: number; errorCode?: string }
+
+export function twilioErrorParts(detail: string) {
+  try {
+    const json = JSON.parse(detail) as { code?: number; message?: string }
+    return { errorCode: json.code ? String(json.code) : "", message: json.message || detail }
+  } catch {
+    const match = detail.match(/"code"\s*:\s*(\d+)/)
+    return { errorCode: match?.[1] || "", message: detail }
+  }
+}
 
 export function variablesRejected(detail: string) {
   return /21656|content variable|variables parameter/i.test(detail)
@@ -98,8 +108,14 @@ export async function sendContentTemplate(input: {
   })
   if (!response.ok) {
     const detail = await response.text()
-    console.error("[whatsapp:template] failed", response.status, detail.slice(0, 500))
-    return { ok: false, detail }
+    const parts = twilioErrorParts(detail)
+    console.error("[whatsapp:template] failed", {
+      status: response.status,
+      errorCode: parts.errorCode,
+      contentSid: input.contentSid,
+      detail: parts.message.slice(0, 500),
+    })
+    return { ok: false, detail, status: response.status, errorCode: parts.errorCode }
   }
   return { ok: true, detail: "" }
 }
@@ -159,9 +175,9 @@ export async function sendListPicker(input: {
   }))
   if (!items.length) return false
 
-  // אם קיים contentSid (או תפריט ראשי), שולחים ישירות בלי ליצור תבנית חדשה ב-Twilio
-  const targetSid = input.contentSid || MAIN_MENU_CONTENT_SID
-  const sent = (await sendContentTemplate({ to: input.to, contentSid: targetSid, variables: {} })).ok
+  // רשימה דינמית לא נשלחת כתפריט הראשי. בלי תבנית ייעודית הקורא שולח רשימה ממוספרת.
+  if (!input.contentSid) return false
+  const sent = (await sendContentTemplate({ to: input.to, contentSid: input.contentSid, variables: {} })).ok
 
   if (sent) {
     noteOutbound(
