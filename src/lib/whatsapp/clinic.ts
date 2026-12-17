@@ -110,25 +110,46 @@ export async function saveSyncedAppointment(input: AppointmentSync) {
   const existing = await prisma.clinicAppointment.findUnique({ where: { id: input.appointment.id } })
   const protectedStatus = existing && ["CONFIRMED", "RESCHEDULING"].includes(existing.status) && status === "RESERVED"
   const nextStatus = protectedStatus ? existing.status : status
-  const saved = await prisma.clinicAppointment.upsert({
-    where: { id: input.appointment.id },
-    create: {
-      id: input.appointment.id,
-      tenantId,
-      clientId: input.client.id,
-      treatmentId: input.treatment.id,
-      start,
-      durationMin: input.appointment.durationMin || input.treatment.durationMin,
-      status: nextStatus,
-    },
-    update: {
-      start,
-      durationMin: input.appointment.durationMin || input.treatment.durationMin,
-      status: nextStatus,
-      treatmentId: input.treatment.id,
-    },
-    include: appointmentInclude,
-  })
+  const durationMin = input.appointment.durationMin || input.treatment.durationMin
+
+  let saved: AppointmentRow
+  try {
+    saved = await prisma.clinicAppointment.upsert({
+      where: { id: input.appointment.id },
+      create: {
+        id: input.appointment.id,
+        tenantId,
+        clientId: input.client.id,
+        treatmentId: input.treatment.id,
+        start,
+        durationMin,
+        status: nextStatus,
+      },
+      update: {
+        start,
+        durationMin,
+        status: nextStatus,
+        treatmentId: input.treatment.id,
+      },
+      include: appointmentInclude,
+    })
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      saved = await prisma.clinicAppointment.update({
+        where: { id: input.appointment.id },
+        data: {
+          start,
+          durationMin,
+          status: nextStatus,
+          treatmentId: input.treatment.id,
+        },
+        include: appointmentInclude,
+      })
+    } else {
+      throw error
+    }
+  }
+
   if ((nextStatus === "RESERVED" || nextStatus === "CONFIRMED") && start.getTime() > Date.now() - 5 * 60 * 1000) {
     await sendBookedTemplate(saved)
   }
