@@ -27,7 +27,7 @@ export type AppointmentSync = {
     price?: number
     active?: boolean
   }
-  appointment: { id: string; start: string; durationMin: number; status: string; source?: string }
+  appointment: { id: string; start: string; durationMin: number; status: string; source?: string; staffId?: string; staffName?: string }
 }
 
 function dbStatus(status: string) {
@@ -127,12 +127,15 @@ export async function saveSyncedAppointment(input: AppointmentSync) {
         durationMin,
         status: nextStatus,
         source,
+        staffId: input.appointment.staffId || "",
+        staffName: input.appointment.staffName || "",
       },
       update: {
         start,
         durationMin,
         status: nextStatus,
         treatmentId: input.treatment.id,
+        ...(input.appointment.staffId ? { staffId: input.appointment.staffId, staffName: input.appointment.staffName || "" } : {}),
       },
       include: appointmentInclude,
     })
@@ -157,8 +160,16 @@ export async function saveSyncedAppointment(input: AppointmentSync) {
             durationMin,
             status: nextStatus,
             source,
+            staffId: input.appointment.staffId || "",
+            staffName: input.appointment.staffName || "",
           },
-          update: { start, durationMin, status: nextStatus, treatmentId: input.treatment.id },
+          update: {
+            start,
+            durationMin,
+            status: nextStatus,
+            treatmentId: input.treatment.id,
+            ...(input.appointment.staffId ? { staffId: input.appointment.staffId, staffName: input.appointment.staffName || "" } : {}),
+          },
           include: appointmentInclude,
         })
   }
@@ -303,7 +314,7 @@ function displayPhone(value: string) {
 }
 
 function managerPhoneOf(appointment: AppointmentRow) {
-  return appointment.clinic.managerPhone || process.env.CLINIC_MANAGER_WHATSAPP || ""
+  return appointment.clinic.managerPhone || ""
 }
 
 function managerNoticeText(appointment: AppointmentRow, lead: string, suffix = "") {
@@ -416,18 +427,96 @@ export function declarationUrl(clientId: string, appointmentId: string) {
   return `${publicOrigin()}/declare/${encodeURIComponent(clientId)}?appointment=${encodeURIComponent(appointmentId)}`
 }
 
+async function placeOnCalendar(input: {
+  tenantId: string
+  treatmentId: string
+  start: Date
+  durationMin: number
+  preferStaffId?: string
+  excludeAppointmentId?: string
+}) {
+  const calendars = await prisma.clinicCalendar.findMany({ where: { tenantId: input.tenantId }, orderBy: { name: "asc" } })
+  if (!calendars.length) {
+    const clash = await prisma.clinicAppointment.findFirst({
+      where: {
+        tenantId: input.tenantId,
+        status: { in: ACTIVE },
+        start: input.start,
+        ...(input.excludeAppointmentId ? { id: { not: input.excludeAppointmentId } } : {}),
+      },
+    })
+    if (clash) return { ok: false as const, reason: "taken" as const }
+    return { ok: true as const, staffId: "", staffName: "" }
+  }
+  const eligible = calendars.filter((calendar) => {
+    try {
+      const ids = JSON.parse(calendar.treatmentIds) as string[]
+      return Array.isArray(ids) && ids.includes(input.treatmentId)
+    } catch {
+      return false
+    }
+  })
+  if (!eligible.length) return { ok: false as const, reason: "unassigned" as const }
+  const ordered = [
+    ...eligible.filter((calendar) => calendar.id === input.preferStaffId),
+    ...eligible.filter((calendar) => calendar.id !== input.preferStaffId),
+  ]
+  const windowStart = new Date(input.start.getTime() - 18 * 3600000)
+  const windowEnd = new Date(input.start.getTime() + 18 * 3600000)
+  const busy = await prisma.clinicAppointment.findMany({
+    where: {
+      tenantId: input.tenantId,
+      status: { in: ACTIVE },
+      start: { gte: windowStart, lt: windowEnd },
+      ...(input.excludeAppointmentId ? { id: { not: input.excludeAppointmentId } } : {}),
+    },
+    select: { staffId: true, start: true, durationMin: true },
+  })
+  const startMs = input.start.getTime()
+  const endMs = startMs + input.durationMin * 60000
+  const calendar = ordered.find((candidate) => {
+    return !busy.some((item) => {
+      if (item.staffId !== candidate.id) return false
+      const otherStart = item.start.getTime()
+      const otherEnd = otherStart + item.durationMin * 60000
+      return startMs < otherEnd && otherStart < endMs
+    })
+  })
+  if (!calendar) return { ok: false as const, reason: "taken" as const }
+  return { ok: true as const, staffId: calendar.id, staffName: calendar.name }
+}
+
+export async function attachStaff(appointment: AppointmentRow) {
+  if (appointment.staffName) return appointment
+  const placed = await placeOnCalendar({
+    tenantId: appointment.tenantId,
+    treatmentId: appointment.treatmentId,
+    start: appointment.start,
+    durationMin: appointment.durationMin,
+    preferStaffId: appointment.staffId,
+    excludeAppointmentId: appointment.id,
+  })
+  if (!placed.ok || !placed.staffName) return appointment
+  return prisma.clinicAppointment.update({
+    where: { id: appointment.id },
+    data: { staffId: placed.staffId, staffName: placed.staffName },
+    include: appointmentInclude,
+  })
+}
+
 export async function bookReplacement(input: {
   source: AppointmentRow
   start: Date
 }) {
-  const clash = await prisma.clinicAppointment.findFirst({
-    where: {
-      tenantId: input.source.tenantId,
-      status: { in: ACTIVE },
-      start: input.start,
-    },
+  const placed = await placeOnCalendar({
+    tenantId: input.source.tenantId,
+    treatmentId: input.source.treatmentId,
+    start: input.start,
+    durationMin: input.source.durationMin,
+    preferStaffId: input.source.staffId,
+    excludeAppointmentId: input.source.id,
   })
-  if (clash) return { ok: false as const, reason: "taken" as const }
+  if (!placed.ok) return placed
   const created = await prisma.clinicAppointment.create({
     data: {
       id: `a-${crypto.randomUUID().slice(0, 8)}`,
@@ -438,6 +527,8 @@ export async function bookReplacement(input: {
       durationMin: input.source.durationMin,
       status: "RESERVED",
       source: "whatsapp",
+      staffId: placed.staffId,
+      staffName: placed.staffName,
     },
     include: appointmentInclude,
   })
@@ -590,6 +681,8 @@ export async function clinicFeed(tenantId: string) {
       durationMin: item.durationMin,
       status: item.status,
       source: item.source === "whatsapp" ? "whatsapp" : "desk",
+      staffId: item.staffId,
+      staffName: item.staffName,
     })),
     notices: notices.map((item) => ({
       id: item.id,
@@ -604,7 +697,6 @@ export async function clinicFeed(tenantId: string) {
 export async function clinicForDestination(to: string) {
   const key = phoneKey(to)
   const managerName = process.env.CLINIC_MANAGER_NAME || "אורטל"
-  const managerPhone = process.env.CLINIC_MANAGER_WHATSAPP || ""
   const name = process.env.CLINIC_NAME || "סטודיו לין"
   if (key) {
     const match = await prisma.clinicProfile.findFirst({ where: { whatsappKey: key } })
@@ -618,7 +710,6 @@ export async function clinicForDestination(to: string) {
         data: {
           ...(key && !existing.whatsappKey ? { whatsappKey: key } : {}),
           managerName: existing.managerName || managerName,
-          managerPhone: existing.managerPhone || managerPhone,
         },
       })
     }
@@ -629,7 +720,6 @@ export async function clinicForDestination(to: string) {
       tenantId: "clinic-lin",
       name,
       managerName,
-      managerPhone,
       whatsappKey: key,
       address: process.env.CLINIC_ADDRESS || "",
     },
@@ -678,6 +768,7 @@ export async function saveTreatmentCatalog(input: {
   studioName: string
   hours?: ClinicHours[]
   treatments: AppointmentSync["treatment"][]
+  calendars?: { id: string; name: string; treatmentIds: string[] }[]
 }) {
   const tenantId = input.tenantId || "clinic-lin"
   await prisma.clinicProfile.upsert({
@@ -721,6 +812,28 @@ export async function saveTreatmentCatalog(input: {
       },
     })
   }
+  if (input.calendars) {
+    const ids = input.calendars.map((calendar) => calendar.id).filter(Boolean)
+    if (ids.length) {
+      await prisma.clinicCalendar.deleteMany({ where: { tenantId, id: { notIn: ids } } })
+    }
+    for (const calendar of input.calendars) {
+      if (!calendar.id) continue
+      await prisma.clinicCalendar.upsert({
+        where: { id: calendar.id },
+        create: {
+          id: calendar.id,
+          tenantId,
+          name: calendar.name || calendar.id,
+          treatmentIds: JSON.stringify(calendar.treatmentIds || []),
+        },
+        update: {
+          name: calendar.name || calendar.id,
+          treatmentIds: JSON.stringify(calendar.treatmentIds || []),
+        },
+      })
+    }
+  }
 }
 
 export async function bookNewAppointment(input: {
@@ -730,10 +843,13 @@ export async function bookNewAppointment(input: {
   start: Date
   durationMin: number
 }) {
-  const clash = await prisma.clinicAppointment.findFirst({
-    where: { tenantId: input.tenantId, status: { in: ACTIVE }, start: input.start },
+  const placed = await placeOnCalendar({
+    tenantId: input.tenantId,
+    treatmentId: input.treatmentId,
+    start: input.start,
+    durationMin: input.durationMin,
   })
-  if (clash) return { ok: false as const, reason: "taken" as const }
+  if (!placed.ok) return placed
   const created = await prisma.clinicAppointment.create({
     data: {
       id: `a-${crypto.randomUUID().slice(0, 8)}`,
@@ -744,6 +860,8 @@ export async function bookNewAppointment(input: {
       durationMin: input.durationMin,
       status: "RESERVED",
       source: "whatsapp",
+      staffId: placed.staffId,
+      staffName: placed.staffName,
     },
     include: appointmentInclude,
   })
@@ -784,6 +902,7 @@ export async function saveClinicProfile(input: {
   name: string
   address: string
   phone: string
+  managerPhone: string
   instagramUrl: string
   tiktokUrl: string
   coverUrl: string
@@ -808,6 +927,7 @@ export async function saveClinicProfile(input: {
       businessNumber,
       address: input.address || "",
       phone: input.phone || "",
+      managerPhone: input.managerPhone || "",
       instagramUrl: input.instagramUrl || "",
       tiktokUrl: input.tiktokUrl || "",
       coverUrl: input.coverUrl || "",
@@ -819,6 +939,7 @@ export async function saveClinicProfile(input: {
       businessNumber,
       address: input.address || "",
       phone: input.phone || "",
+      managerPhone: input.managerPhone || "",
       instagramUrl: input.instagramUrl || "",
       tiktokUrl: input.tiktokUrl || "",
       coverUrl: input.coverUrl || "",

@@ -1,6 +1,7 @@
 import type { AppointmentRow } from "@/lib/whatsapp/clinic"
 import {
   activeTreatments,
+  attachStaff,
   addNotice,
   appointmentById,
   appointmentWhen,
@@ -259,9 +260,11 @@ async function answerChangeChoice(clientId: string, appointmentId: string, text:
 }
 
 async function confirmArrival(appointment: AppointmentRow) {
-  const saved = appointment.status === "CONFIRMED" ? appointment : await markConfirmed(appointment.id)
+  const placed = await attachStaff(appointment)
+  const saved = placed.status === "CONFIRMED" ? placed : await markConfirmed(placed.id)
   await setConversation(saved.clientId, "idle", "", saved.id)
-  const messages = [`תודה! ההגעה שלך אושרה, מחכים לך ב-${saved.clinic.name}`]
+  const who = saved.staffName
+  const messages = [who ? `תודה! ההגעה שלך אושרה, מחכה לך ${who}` : `תודה! ההגעה שלך אושרה, מחכים לך ב-${saved.clinic.name}`]
   if (saved.treatment.requiresHealthDeclaration) {
     messages.push(`${HEALTH_NOTE} ${declarationUrl(saved.clientId, saved.id)}`)
   }
@@ -342,7 +345,10 @@ async function chooseTime(
           durationMin: (await treatmentDuration(treatmentId)) || 60,
         })
       : { ok: false as const, reason: "taken" as const }
-  if (!booked.ok) return twimlMessages(["בשעה הזו כבר יש תור. כתבי שעה אחרת."])
+  if (!booked.ok) {
+    if (booked.reason === "unassigned") return twimlMessages(["הטיפול הזה לא משויך לקוסמטיקאית ביומן. כתבי תפריט."])
+    return twimlMessages(["בשעה הזו כבר יש תור אצל הקוסמטיקאית של הטיפול. כתבי שעה אחרת."])
+  }
   const when = appointmentWhen(booked.appointment.start)
   const link = `${publicOrigin()}/api/calendar/${booked.appointment.id}`
   if (booked.notified) return twimlMessages([`התור נשמר ל-${when.date} בשעה ${when.time}. שלחתי גם אישור עם פרטי התור.`])

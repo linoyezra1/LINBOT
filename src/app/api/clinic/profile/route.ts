@@ -10,6 +10,7 @@ export async function POST(request: Request) {
     name?: string
     address?: string
     phone?: string
+    managerPhone?: string
     instagramUrl?: string
     tiktokUrl?: string
     coverUrl?: string
@@ -24,6 +25,7 @@ export async function POST(request: Request) {
       name: body.name || "",
       address: body.address || "",
       phone: body.phone || "",
+      managerPhone: body.managerPhone || "",
       instagramUrl: body.instagramUrl || "",
       tiktokUrl: body.tiktokUrl || "",
       coverUrl: body.coverUrl || "",

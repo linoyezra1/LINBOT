@@ -62,6 +62,12 @@ function ensureFeedClient(
   }
 }
 
+function calendarForTreatment(staff: { id: string; treatmentIds: string[] }[], treatmentId: string, preferredId = "") {
+  const matches = staff.filter((person) => person.treatmentIds.includes(treatmentId))
+  if (preferredId && matches.some((person) => person.id === preferredId)) return preferredId
+  return matches[0]?.id || ""
+}
+
 function seriesCount(appointments: { id: string; clientId: string; treatmentId: string; status: string }[], clientId: string, treatmentId: string, appointmentId: string) {
   return (
     appointments.filter(
@@ -196,6 +202,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (!parsed.settings.siteSlug) parsed.settings.siteSlug = parsed.settings.tenantId || "clinic-lin"
       if (!parsed.settings.address) parsed.settings.address = ""
       if (!parsed.settings.publicPhone) parsed.settings.publicPhone = ""
+      if (!parsed.settings.managerPhone) parsed.settings.managerPhone = ""
       if (!parsed.settings.instagramUrl) parsed.settings.instagramUrl = ""
       if (!parsed.settings.tiktokUrl) parsed.settings.tiktokUrl = ""
       if (!parsed.settings.coverUrl) parsed.settings.coverUrl = ""
@@ -249,7 +256,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [portfolioKey])
 
   const catalogKey = data
-    ? `${data.settings.tenantId}|${data.settings.businessName}|${data.treatments.map((item) => `${item.id}:${item.name}:${item.price}:${item.durationMin}:${item.active}`).join(",")}`
+    ? `${data.settings.tenantId}|${data.settings.businessName}|${data.treatments.map((item) => `${item.id}:${item.name}:${item.price}:${item.durationMin}:${item.active}`).join(",")}|${data.staff.map((person) => `${person.id}:${person.memberId}:${person.treatmentIds.join("+")}`).join(",")}|${data.members.map((member) => `${member.id}:${member.name}`).join(",")}`
     : ""
 
   useEffect(() => {
@@ -297,6 +304,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           durationMin: number
           status: string
           source?: "whatsapp" | "desk"
+          staffId?: string
+          staffName?: string
         }[]
         notices?: { id: string; clientId: string; appointmentId: string; body: string; createdAt: string }[]
       }
@@ -324,6 +333,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               next = { ...next, status: localStatus }
             }
             if (item.source === "whatsapp" && next.source !== "whatsapp") next = { ...next, source: "whatsapp" }
+            if (item.source === "whatsapp" || next.source === "whatsapp") {
+              const assigned = calendarForTreatment(prev.staff, item.treatmentId, item.staffId || next.staffId)
+              if (assigned && assigned !== next.staffId) next = { ...next, staffId: assigned }
+            }
             const unpaid = next.price === 0 && next.depositDue === 0 && !next.depositPaid && !next.balancePaid
             if (treatment && unpaid && (item.source === "whatsapp" || clientWasMissing)) {
               const plan = visitPlan({ ...prev, clients, appointments }, item.clientId, treatment, new Date(item.start))
@@ -345,7 +358,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           }
           if (localStatus === "cancelled") continue
           if (deletedClients.current.has(item.clientId)) continue
-          const staffId = prev.staff.find((person) => person.treatmentIds.includes(item.treatmentId))?.id || prev.staff[0]?.id
+          const staffId = calendarForTreatment(prev.staff, item.treatmentId, item.staffId)
           if (!staffId) continue
           appliedFromServer.current.add(`${item.id}:reserved`)
           const plan = treatment ? visitPlan({ ...prev, clients, appointments }, item.clientId, treatment, new Date(item.start)) : null

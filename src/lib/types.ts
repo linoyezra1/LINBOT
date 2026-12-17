@@ -209,6 +209,7 @@ export type Settings = {
   siteSlug: string
   address: string
   publicPhone: string
+  managerPhone: string
   instagramUrl: string
   tiktokUrl: string
   coverUrl: string

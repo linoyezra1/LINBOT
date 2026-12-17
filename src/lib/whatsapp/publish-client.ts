@@ -10,6 +10,7 @@ export async function publishClinicProfile(settings: AppData["settings"]) {
       name: settings.businessName || "",
       address: settings.address || "",
       phone: settings.publicPhone || "",
+      managerPhone: settings.managerPhone || "",
       instagramUrl: settings.instagramUrl || "",
       tiktokUrl: settings.tiktokUrl || "",
       coverUrl: settings.coverUrl || "",
@@ -58,6 +59,11 @@ export async function publishCatalog(data: AppData) {
         cancellationWindowHours: treatment.cancellationWindowHours,
         cancellationFeeText: treatment.cancellationFeeText,
       })),
+      calendars: data.staff.map((person) => ({
+        id: person.id,
+        name: data.members.find((member) => member.id === person.memberId)?.name || person.name,
+        treatmentIds: person.treatmentIds,
+      })),
     }),
   })
 }
@@ -93,6 +99,8 @@ export async function publishAppointment(data: AppData, appointmentId: string) {
         durationMin: appointment.durationMin,
         status: appointment.status,
         source: appointment.source || "desk",
+        staffId: appointment.staffId,
+        staffName: data.members.find((member) => member.id === data.staff.find((person) => person.id === appointment.staffId)?.memberId)?.name || data.staff.find((person) => person.id === appointment.staffId)?.name || "",
       },
     }),
   })

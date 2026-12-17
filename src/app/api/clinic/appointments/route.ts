@@ -14,7 +14,10 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const body = (await request.json().catch(() => null)) as (AppointmentSync & { treatments?: AppointmentSync["treatment"][] }) | null
+  const body = (await request.json().catch(() => null)) as (AppointmentSync & {
+    treatments?: AppointmentSync["treatment"][]
+    calendars?: { id: string; name: string; treatmentIds: string[] }[]
+  }) | null
   if (body?.treatments?.length && !body.appointment?.id) {
     try {
       await saveTreatmentCatalog({
@@ -22,6 +25,7 @@ export async function POST(request: Request) {
         studioName: body.studioName,
         hours: body.hours,
         treatments: body.treatments,
+        calendars: body.calendars,
       })
       return Response.json({ ok: true })
     } catch (error) {

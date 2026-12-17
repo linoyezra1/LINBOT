@@ -73,6 +73,9 @@ export function SettingsView() {
           <Field label="טלפון באתר">
             <Input value={settings.publicPhone} onChange={(event) => patch({ publicPhone: event.target.value })} dir="ltr" className="text-left" placeholder="05xxxxxxxx" />
           </Field>
+          <Field label="טלפון בעלת הקליניקה" hint="למספר הזה נשלחות בוואטסאפ הודעה על תור חדש ותזכורת שעתיים לפני.">
+            <Input value={settings.managerPhone} onChange={(event) => patch({ managerPhone: event.target.value })} dir="ltr" className="text-left" placeholder="05xxxxxxxx" />
+          </Field>
           <Field label="כתובת האתר" hint="האתר ייפתח בנתיב /p/הכתובת אחרי שמירה.">
             <Input value={settings.siteSlug} onChange={(event) => patch({ siteSlug: event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "") })} dir="ltr" className="text-left" placeholder="ortal" />
           </Field>

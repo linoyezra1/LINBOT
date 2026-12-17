@@ -41,6 +41,7 @@ export function createSeed(): AppData {
       siteSlug: "clinic-lin",
       address: "",
       publicPhone: "",
+      managerPhone: "",
       instagramUrl: "",
       tiktokUrl: "",
       coverUrl: "",

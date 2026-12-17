@@ -60,6 +60,7 @@ model ClinicProfile {
   treatments   ClinicTreatment[]
   clients      ClinicClient[]
   appointments ClinicAppointment[]
+  calendars    ClinicCalendar[]
   notices      ClinicNotice[]
   inquiries    ClinicInquiry[]
 
@@ -118,6 +119,8 @@ model ClinicAppointment {
   durationMin Int             @default(60)
   status                String   @default("RESERVED")
   source                String   @default("desk")
+  staffId               String   @default("")
+  staffName             String   @default("")
   depositPaymentMethod  String   @default("")
   balancePaymentMethod  String   @default("")
   createdAt             DateTime @default(now())
@@ -126,6 +129,18 @@ model ClinicAppointment {
 
   @@index([tenantId, status, start])
   @@index([clientId, start])
+}
+
+model ClinicCalendar {
+  id           String        @id
+  tenantId     String
+  clinic       ClinicProfile @relation(fields: [tenantId], references: [tenantId], onDelete: Cascade)
+  name         String
+  treatmentIds String        @default("[]")
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  @@index([tenantId])
 }
 
 model AppointmentReminder {
