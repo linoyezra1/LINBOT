@@ -256,7 +256,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [portfolioKey])
 
   const catalogKey = data
-    ? `${data.settings.tenantId}|${data.settings.businessName}|${data.treatments.map((item) => `${item.id}:${item.name}:${item.price}:${item.durationMin}:${item.active}`).join(",")}|${data.staff.map((person) => `${person.id}:${person.memberId}:${person.treatmentIds.join("+")}`).join(",")}|${data.members.map((member) => `${member.id}:${member.name}`).join(",")}`
+    ? `${data.settings.tenantId}|${data.settings.businessName}|${data.treatments.map((item) => `${item.id}:${item.name}:${item.price}:${item.durationMin}:${item.active}:${item.protocol}:${item.requiresHealthDeclaration}:${item.declarationIntro}:${item.declarationItems.map((row) => row.text).join("/")}:${item.screening.map((row) => row.question).join("/")}`).join(",")}|${data.staff.map((person) => `${person.id}:${person.memberId}:${person.treatmentIds.join("+")}`).join(",")}|${data.members.map((member) => `${member.id}:${member.name}`).join(",")}`
     : ""
 
   useEffect(() => {
@@ -308,12 +308,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           staffName?: string
         }[]
         notices?: { id: string; clientId: string; appointmentId: string; body: string; createdAt: string }[]
+        reviews?: { id: string; clientId: string; clientName: string; clientPhone: string; treatmentId: string; imageUrl: string; createdAt: string }[]
       }
       setData((prev) => {
         if (!prev) return prev
         let appointments = prev.appointments
         let clients = prev.clients
         let alerts = prev.alerts
+        let reviews = prev.reviews
         let changed = false
         for (const item of body.appointments || []) {
           const localStatus = item.status === "CONFIRMED" ? "confirmed" : item.status === "RESCHEDULING" || item.status === "CANCELLED" ? "cancelled" : item.status === "RESERVED" ? "reserved" : ""
@@ -388,11 +390,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }
         for (const notice of body.notices || []) {
           if (alerts.some((alert) => alert.id === notice.id)) continue
+          const health = notice.body.startsWith("התראה רפואית")
           alerts = [
             {
               id: notice.id,
-              kind: "cancel",
-              title: "בקשת שינוי תור מוואטסאפ",
+              kind: health ? "health" : "cancel",
+              title: health ? "התראה רפואית" : "בקשת שינוי תור מוואטסאפ",
               body: notice.body,
               at: notice.createdAt,
               clientId: notice.clientId,
@@ -402,7 +405,31 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           ]
           changed = true
         }
-        return changed ? { ...prev, appointments, clients, alerts } : prev
+        for (const item of body.reviews || []) {
+          const ensured = ensureFeedClient(clients, { clientId: item.clientId, clientName: item.clientName, clientPhone: item.clientPhone })
+          if (ensured.changed) {
+            clients = ensured.clients
+            changed = true
+          }
+          if (reviews.some((review) => review.id === item.id)) continue
+          reviews = [{ id: item.id, clientId: item.clientId, status: "pending", createdAt: item.createdAt, tone: 5 }, ...reviews]
+          if (!alerts.some((alert) => alert.reviewId === item.id)) {
+            alerts = [
+              {
+                id: `alert-${item.id}`,
+                kind: "brow",
+                title: "בקשה לאישור גבה",
+                body: `${item.clientName} שלחה תמונת גבות ללא איפור וממתינה לאישור.`,
+                at: item.createdAt,
+                clientId: item.clientId,
+                reviewId: item.id,
+              },
+              ...alerts,
+            ]
+          }
+          changed = true
+        }
+        return changed ? { ...prev, appointments, clients, alerts, reviews } : prev
       })
     }
     void pull().catch(() => undefined)
@@ -769,6 +796,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       press: (clientId, buttonId) => setData((prev) => (prev ? pressClientButton(prev, clientId, buttonId) : prev)),
       review: (reviewId, approved) => {
         setData((prev) => (prev ? resolveReview(prev, reviewId, approved) : prev))
+        void fetch("/api/clinic/reviews", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ id: reviewId, approved }),
+        }).catch(() => undefined)
         toast.success(approved ? "הגבה אושרה והלקוחה קיבלה הודעה" : "הגבה נדחתה והלקוחה עודכנה")
       },
       sendReminder: (appointmentId, kind) => {

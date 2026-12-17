@@ -2,6 +2,7 @@ import type { AppointmentRow } from "@/lib/whatsapp/clinic"
 import {
   activeTreatments,
   attachStaff,
+  createBrowReview,
   addNotice,
   appointmentById,
   appointmentWhen,
@@ -26,13 +27,14 @@ import {
   withinHours,
 } from "@/lib/whatsapp/clinic"
 import { emptyTwiml, MAIN_MENU_CONTENT_SID, menuFallbackTwiml, portfolioTwiml, publicOrigin, sendContentAttempts, sendTextMessage, twimlMessages } from "@/lib/whatsapp/content"
+import { blockingDeclarations, declarationMessage, parseProtocol } from "@/lib/whatsapp/intake"
 import { jerusalemParts } from "@/lib/whatsapp/time"
 import { customerLine, noteInbound, noteOutbound, twimlBodies, withTranscript } from "@/lib/whatsapp/transcript"
 
 const HEALTH_NOTE =
   "שימי לב: לפני כל טיפול מיקרובליידינג אנו ממלאות הצהרת בריאות מחדש כדי לוודא ששום דבר לא השתנה מאז הפעם הקודמת. לחצי כאן למילוי מהיר לפני ההגעה:"
 
-const OPEN_STEPS = new Set(["choose_treatment", "choose_day", "choose_time", "fee_choice", "change_choice", "collect_name", "choose_appointment", "pick_reschedule", "portfolio_interest", "WAITING_FOR_QUESTION"])
+const OPEN_STEPS = new Set(["choose_treatment", "choose_day", "choose_time", "fee_choice", "change_choice", "collect_name", "choose_appointment", "pick_reschedule", "portfolio_interest", "WAITING_FOR_QUESTION", "health_declaration", "screening", "await_photo", "await_manager"])
 
 export async function replyToWhatsapp(input: {
   from: string
@@ -105,6 +107,10 @@ async function dispatchReply(input: {
   if (client.botStep === "WAITING_FOR_QUESTION") return receiveQuestion(client, clinic.tenantId, clinic.managerPhone, manager, text)
   if (client.botStep === "choose_treatment") return chooseTreatment(client.id, client.name, text, clinic.tenantId, clinic.hoursJson)
   if (client.botStep === "collect_name") return receiveName(client.id, text, clinic.hoursJson)
+  if (client.botStep === "health_declaration") return answerDeclaration(client, text, clinic.hoursJson, clinic.managerPhone)
+  if (client.botStep === "screening") return answerScreening(client, text, clinic.hoursJson, clinic.managerPhone)
+  if (client.botStep === "await_photo") return receivePhoto(client, input.mediaUrl || "", clinic.managerPhone, clinic.managerName || manager)
+  if (client.botStep === "await_manager") return twimlMessages(["התמונה עדיין אצל המנהלת. ברגע שיהיה אישור נמשיך לקביעת השעה."])
   if (client.botStep === "portfolio_interest") return portfolioFollowUp(client.id, client.name, text, clinic.tenantId, clinic.hoursJson)
   if (client.botStep === "choose_appointment" || client.botStep === "pick_reschedule") {
     return chooseListedAppointment(client.id, client.botStep, text, choice)
@@ -150,7 +156,7 @@ async function chooseTreatment(clientId: string, name: string, text: string, ten
 async function selectTreatment(clientId: string, name: string, treatmentId: string, hoursJson: string) {
   await setConversation(clientId, needsName(name) ? "collect_name" : "choose_day", "", "", treatmentId)
   if (needsName(name)) return twimlMessages(["איך קוראים לך? כתבי שם מלא."])
-  return dayPrompt(hoursJson)
+  return advanceIntake(clientId, treatmentId, hoursJson, "start")
 }
 
 async function sendMyAppointments(clientId: string) {
@@ -231,10 +237,13 @@ async function receiveQuestion(
 async function receiveName(clientId: string, text: string, hoursJson: string) {
   const name = text.trim()
   if (name.length < 2) return twimlMessages(["כתבי שם מלא, למשל נועה לוי."])
-  await setConversation(clientId, "choose_day")
   const { prisma } = await import("@/lib/prisma")
-  await prisma.clinicClient.update({ where: { id: clientId }, data: { name } })
-  return dayPrompt(hoursJson)
+  const client = await prisma.clinicClient.update({
+    where: { id: clientId },
+    data: { name },
+    select: { selectedTreatmentId: true },
+  })
+  return advanceIntake(clientId, client.selectedTreatmentId, hoursJson, "start")
 }
 
 async function answerChangeChoice(clientId: string, appointmentId: string, text: string, hoursJson: string) {
@@ -299,6 +308,126 @@ async function acceptFeeAndRebook(appointment: AppointmentRow) {
     body: `${appointment.client.name} בחרה להמשיך בשינוי או בביטול של התור ל-${appointment.treatment.name} בכפוף לדמי הביטול.`,
   })
   return dayPrompt(appointment.clinic.hoursJson, "עדכנתי את הסטודיו. בואי נקבע מועד חדש בכפוף לדמי הביטול.")
+}
+
+async function advanceIntake(clientId: string, treatmentId: string, hoursJson: string, done: "start" | "declaration" | "screening" | "photo") {
+  const { prisma } = await import("@/lib/prisma")
+  const treatment = treatmentId ? await prisma.clinicTreatment.findUnique({ where: { id: treatmentId } }) : null
+  if (!treatment) return dayPrompt(hoursJson)
+  const protocol = parseProtocol(treatment.protocolJson)
+  const prior = await prisma.clinicAppointment.count({ where: { clientId, treatmentId, status: "COMPLETED" } })
+  const firstVisit = prior === 0
+  const hasDeclaration = treatment.requiresHealthDeclaration || protocol.declarationItems.length > 0
+  const questions = protocol.screening
+  const askScreening = questions.length > 0 && (protocol.protocol !== "micropigmentation" || firstVisit)
+  const askPhoto = protocol.protocol === "micropigmentation" && firstVisit
+  if (done === "start" && hasDeclaration) {
+    await setConversation(clientId, "health_declaration", "", "", treatmentId)
+    return twimlMessages([declarationMessage(treatment.name, protocol)])
+  }
+  if ((done === "start" || done === "declaration") && askScreening) {
+    await setConversation(clientId, "screening", "0", "", treatmentId)
+    return twimlMessages([`לפני קביעת התור יש פרוטוקול איסורים.\n${questions[0].question}\nכתבי כן או לא.`])
+  }
+  if ((done === "start" || done === "declaration" || done === "screening") && askPhoto) {
+    await setConversation(clientId, "await_photo", "", "", treatmentId)
+    return twimlMessages(["לפני קביעת התור שלחי תמונה ברורה של הגבות, בלי איפור. התמונה נשלחת למנהלת לאישור."])
+  }
+  await setConversation(clientId, "choose_day", "", "", treatmentId)
+  return dayPrompt(hoursJson, "עכשיו אפשר לקבוע את הטיפול.")
+}
+
+async function answerDeclaration(
+  client: { id: string; name: string; phone: string; tenantId: string; selectedTreatmentId: string },
+  text: string,
+  hoursJson: string,
+  managerPhone: string,
+) {
+  const { prisma } = await import("@/lib/prisma")
+  const treatment = await prisma.clinicTreatment.findUnique({ where: { id: client.selectedTreatmentId } })
+  const protocol = parseProtocol(treatment?.protocolJson)
+  const blocking = blockingDeclarations(text, protocol.declarationItems)
+  if (!blocking.length && !/מאשרת|מאשר|^כן$/.test(text)) {
+    return twimlMessages(["כדי להמשיך צריך לאשר את הצהרת הבריאות. כתבי מאשרת. אם אחד מהסעיפים רלוונטי אלייך, צייני אותו."])
+  }
+  if (blocking.length) {
+    const listed = blocking.map((item) => item.text).join(", ")
+    await setConversation(client.id, "idle", "", "", "")
+    await addNotice({
+      tenantId: client.tenantId,
+      clientId: client.id,
+      appointmentId: "",
+      body: `התראה רפואית: ${client.name} ציינה בהצהרת הבריאות: ${listed}. הטיפול לא נקבע.`,
+    })
+    if (managerPhone) {
+      const sent = await sendTextMessage(managerPhone, `התראה רפואית מ-${client.name} (${client.phone}): ${listed}. הטיפול לא נקבע.`)
+      if (!sent) console.error("[whatsapp:intake] health notice failed", { clientId: client.id })
+    }
+    return twimlMessages([`אי אפשר לקבוע את הטיפול כי צוין: ${listed}. בעלת הקליניקה קיבלה התראה.`])
+  }
+  return advanceIntake(client.id, client.selectedTreatmentId, hoursJson, "declaration")
+}
+
+async function answerScreening(
+  client: { id: string; name: string; phone: string; tenantId: string; selectedTreatmentId: string; pendingDate: string },
+  text: string,
+  hoursJson: string,
+  managerPhone: string,
+) {
+  const answer = /^כן/.test(text) ? "yes" : /^לא/.test(text) ? "no" : ""
+  if (!answer) return twimlMessages(["אפשר לענות כן או לא, כדי שאוכל להמשיך בפרוטוקול האיסורים."])
+  const { prisma } = await import("@/lib/prisma")
+  const treatment = await prisma.clinicTreatment.findUnique({ where: { id: client.selectedTreatmentId } })
+  const protocol = parseProtocol(treatment?.protocolJson)
+  const index = Number(client.pendingDate) || 0
+  const question = protocol.screening[index]
+  if (!question) return advanceIntake(client.id, client.selectedTreatmentId, hoursJson, "screening")
+  if (answer === question.blockingAnswer) {
+    await setConversation(client.id, "idle", "", "", "")
+    const stop = protocol.screeningStopMessage || "לפי התשובות, הטיפול לא מתאים כרגע."
+    await addNotice({
+      tenantId: client.tenantId,
+      clientId: client.id,
+      appointmentId: "",
+      body: `התראה רפואית: ${client.name} נעצרה בפרוטוקול האיסורים בשאלה «${question.question}».`,
+    })
+    if (managerPhone) await sendTextMessage(managerPhone, `פרוטוקול איסורים: ${client.name} (${client.phone}) נעצרה בשאלה «${question.question}».`)
+    return twimlMessages([stop])
+  }
+  const next = protocol.screening[index + 1]
+  if (next?.question) {
+    await setConversation(client.id, "screening", String(index + 1), "", client.selectedTreatmentId)
+    return twimlMessages([`${next.question}\nכתבי כן או לא.`])
+  }
+  return advanceIntake(client.id, client.selectedTreatmentId, hoursJson, "screening")
+}
+
+async function receivePhoto(
+  client: { id: string; name: string; phone: string; tenantId: string; selectedTreatmentId: string },
+  mediaUrl: string,
+  managerPhone: string,
+  managerName: string,
+) {
+  if (!mediaUrl) return twimlMessages(["שלחי את תמונת הגבות כאן בהודעה, בלי איפור."])
+  const { prisma } = await import("@/lib/prisma")
+  const treatment = await prisma.clinicTreatment.findUnique({ where: { id: client.selectedTreatmentId } })
+  await createBrowReview({
+    tenantId: client.tenantId,
+    clientId: client.id,
+    treatmentId: client.selectedTreatmentId,
+    imageUrl: mediaUrl,
+  })
+  await setConversation(client.id, "await_manager", "", "", client.selectedTreatmentId)
+  if (managerPhone) {
+    const sent = await sendTextMessage(
+      managerPhone,
+      `תמונת גבות לאישור מ-${client.name} (${client.phone}) לטיפול ${treatment?.name || ""}. לאישור היכנסי למערכת.`,
+    )
+    if (!sent) console.error("[whatsapp:photo] manager text failed", { clientId: client.id })
+  } else {
+    console.warn("[whatsapp:photo] no manager phone", { clientId: client.id })
+  }
+  return twimlMessages([`התמונה התקבלה ונשלחה ל${managerName} לאישור. נמשיך לקביעת השעה ברגע שיהיה מענה.`])
 }
 
 function dayPrompt(hoursJson: string, lead = "אין בעיה! בואי נקבע לך מועד חדש.") {

@@ -61,6 +61,7 @@ model ClinicProfile {
   clients      ClinicClient[]
   appointments ClinicAppointment[]
   calendars    ClinicCalendar[]
+  reviews      ClinicReview[]
   notices      ClinicNotice[]
   inquiries    ClinicInquiry[]
 
@@ -80,6 +81,7 @@ model ClinicTreatment {
   cancellationFeeText       String        @default("")
   price                     Int           @default(0)
   active                    Boolean       @default(true)
+  protocolJson              String        @default("{}")
   createdAt                 DateTime      @default(now())
   updatedAt                 DateTime      @updatedAt
   appointments              ClinicAppointment[]
@@ -102,6 +104,7 @@ model ClinicClient {
   updatedAt           DateTime      @updatedAt
   appointments        ClinicAppointment[]
   messages            ClinicMessage[]
+  reviews             ClinicReview[]
 
   @@index([phoneKey])
   @@index([tenantId])
@@ -218,6 +221,21 @@ model ClinicReceipt {
 
   @@index([tenantId, createdAt])
   @@index([appointmentId, kind])
+}
+
+model ClinicReview {
+  id          String        @id @default(cuid())
+  tenantId    String
+  clinic      ClinicProfile @relation(fields: [tenantId], references: [tenantId], onDelete: Cascade)
+  clientId    String
+  client      ClinicClient  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  treatmentId String        @default("")
+  status      String        @default("PENDING")
+  imageUrl    String        @default("")
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@index([tenantId, status])
 }
 
 model ClinicNotice {

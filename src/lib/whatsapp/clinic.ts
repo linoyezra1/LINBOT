@@ -4,6 +4,7 @@ import { cancellationFeeTextOf } from "@/lib/treatment-policy"
 import { phoneKey } from "@/lib/whatsapp/phone"
 import { formatDateIL, formatTimeIL, hoursUntil, jerusalemParts, jerusalemWeekday, zonedDate } from "@/lib/whatsapp/time"
 import { BOOKED_CONTENT_SID, publicOrigin, sendContentTemplate, sendTextMessage } from "@/lib/whatsapp/content"
+import { protocolJsonOf } from "@/lib/whatsapp/intake"
 import { saveOutbound } from "@/lib/whatsapp/transcript"
 
 const ACTIVE = ["RESERVED", "CONFIRMED"]
@@ -26,6 +27,11 @@ export type AppointmentSync = {
     cancellationFeeText?: string
     price?: number
     active?: boolean
+    protocol?: string
+    screening?: { question: string; blockingAnswer: "yes" | "no" }[]
+    screeningStopMessage?: string
+    declarationIntro?: string
+    declarationItems?: { text: string; blocking: boolean; keywords: string }[]
   }
   appointment: { id: string; start: string; durationMin: number; status: string; source?: string; staffId?: string; staffName?: string }
 }
@@ -419,6 +425,31 @@ export async function setConversation(
   })
 }
 
+export async function createBrowReview(input: { tenantId: string; clientId: string; treatmentId: string; imageUrl: string }) {
+  return prisma.clinicReview.create({ data: { ...input, status: "PENDING" } })
+}
+
+export async function decideBrowReview(id: string, approved: boolean) {
+  const review = await prisma.clinicReview.findUnique({ where: { id }, include: { client: true } })
+  if (!review || review.status !== "PENDING") return { ok: false as const }
+  await prisma.clinicReview.update({ where: { id }, data: { status: approved ? "APPROVED" : "REJECTED" } })
+  if (!approved) {
+    await setConversation(review.clientId, "idle", "", "", "")
+    const sent = await sendTextMessage(review.client.phone, "בדקנו את התמונה והגבה לא מתאימה לטיפול כרגע. אם תרצי, כתבי תפריט ונחשוב על טיפול אחר.")
+    if (!sent) console.error("[whatsapp:review] reject text failed", { id, clientId: review.clientId })
+    return { ok: true as const }
+  }
+  const clinic = await prisma.clinicProfile.findUnique({ where: { tenantId: review.tenantId } })
+  await setConversation(review.clientId, "choose_day", "", "", review.treatmentId)
+  const days = openDayLines(clinic?.hoursJson || "[]")
+  const sent = await sendTextMessage(
+    review.client.phone,
+    `מצוין, בדקנו והגבה מתאימה. עכשיו אפשר לקבוע את הטיפול. לאיזה יום תרצי לתאם?${days ? ` ${days}` : ""} כתבי תאריך כמו 15/12.`,
+  )
+  if (!sent) console.error("[whatsapp:review] approve text failed", { id, clientId: review.clientId })
+  return { ok: true as const }
+}
+
 export async function addNotice(input: { tenantId: string; clientId: string; appointmentId: string; body: string }) {
   return prisma.clinicNotice.create({ data: input })
 }
@@ -656,7 +687,7 @@ async function sendReminder(
 
 export async function clinicFeed(tenantId: string) {
   const since = new Date(Date.now() - 14 * 86400000)
-  const [appointments, notices] = await Promise.all([
+  const [appointments, notices, reviews] = await Promise.all([
     prisma.clinicAppointment.findMany({
       where: { tenantId, updatedAt: { gt: since } },
       include: { client: true, treatment: true },
@@ -666,6 +697,12 @@ export async function clinicFeed(tenantId: string) {
       where: { tenantId },
       orderBy: { createdAt: "desc" },
       take: 30,
+    }),
+    prisma.clinicReview.findMany({
+      where: { tenantId, status: "PENDING" },
+      include: { client: true },
+      orderBy: { createdAt: "desc" },
+      take: 20,
     }),
   ])
   return {
@@ -689,6 +726,15 @@ export async function clinicFeed(tenantId: string) {
       clientId: item.clientId,
       appointmentId: item.appointmentId,
       body: item.body,
+      createdAt: item.createdAt.toISOString(),
+    })),
+    reviews: reviews.map((item) => ({
+      id: item.id,
+      clientId: item.clientId,
+      clientName: item.client.name,
+      clientPhone: item.client.phone,
+      treatmentId: item.treatmentId,
+      imageUrl: item.imageUrl,
       createdAt: item.createdAt.toISOString(),
     })),
   }
@@ -799,6 +845,7 @@ export async function saveTreatmentCatalog(input: {
         requiresHealthDeclaration: treatment.requiresHealthDeclaration,
         cancellationWindowHours: treatment.cancellationWindowHours || 24,
         cancellationFeeText: cancellationFeeTextOf(treatment),
+        protocolJson: protocolJsonOf(treatment) || "{}",
       },
       update: {
         name: treatment.name,
@@ -809,6 +856,7 @@ export async function saveTreatmentCatalog(input: {
         requiresHealthDeclaration: treatment.requiresHealthDeclaration,
         cancellationWindowHours: treatment.cancellationWindowHours || 24,
         cancellationFeeText: cancellationFeeTextOf(treatment),
+        ...(protocolJsonOf(treatment) ? { protocolJson: protocolJsonOf(treatment) } : {}),
       },
     })
   }
