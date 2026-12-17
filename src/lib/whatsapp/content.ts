@@ -6,10 +6,16 @@ export function publicOrigin() {
 }
 
 // main_actions_menu: Hebrew list picker, user-initiated (no business approval).
-export const MAIN_MENU_CONTENT_SID = process.env.TWILIO_MAIN_MENU_CONTENT_SID || "HX48a34d7f5f4b582bc79094e82476f924"
+export const MAIN_MENU_CONTENT_SID =
+  process.env.TWILIO_MAIN_MENU_CONTENT_SID || "HXbd3f6d000c703c7331f8a2dda4720ef8"
 
 // appointment_booked_confirmation: approved Utility WhatsApp card, business-initiated.
-export const BOOKED_CONTENT_SID = process.env.TWILIO_CONTENT_APPOINTMENT_BOOKED || "HX713abde7d39e23fd78e4f8fe91ce8ca5"
+export const BOOKED_CONTENT_SID =
+  process.env.TWILIO_CONTENT_APPOINTMENT_BOOKED || "HX2680d6298bd8557f74d8e5619beccd10"
+
+// LINBOT Messaging Service SID
+export const MESSAGING_SERVICE_SID =
+  process.env.TWILIO_MESSAGING_SERVICE_SID || "MGebe24d2128702658c2e261eac46431c6"
 
 export function escapeXml(value: string) {
   return value
@@ -65,12 +71,23 @@ export async function sendContentTemplate(input: {
     console.log("[whatsapp:template] skipped", { to, contentSid: input.contentSid || "", reason: detail })
     return { ok: false, detail }
   }
+
   const fields: Record<string, string> = {
-    From: from.startsWith("whatsapp:") ? from : whatsappAddress(from),
     To: to,
     ContentSid: input.contentSid,
   }
-  if (Object.keys(input.variables).length) fields.ContentVariables = JSON.stringify(input.variables)
+
+  // שימוש ב-MessagingServiceSid (נדרש ליציבות בשליחת תבניות ContentSid ב-Twilio)
+  if (MESSAGING_SERVICE_SID) {
+    fields.MessagingServiceSid = MESSAGING_SERVICE_SID
+  } else {
+    fields.From = from.startsWith("whatsapp:") ? from : whatsappAddress(from)
+  }
+
+  if (Object.keys(input.variables).length) {
+    fields.ContentVariables = JSON.stringify(input.variables)
+  }
+
   const response = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`, {
     method: "POST",
     headers: {
@@ -126,7 +143,13 @@ export async function sendTextMessage(to: string, text: string) {
   return response.ok
 }
 
-export async function sendListPicker(input: { to: string; body: string; button: string; items: ListItem[] }) {
+export async function sendListPicker(input: {
+  to: string
+  body: string
+  button: string
+  items: ListItem[]
+  contentSid?: string
+}) {
   const auth = twilioAuth()
   if (!auth) return false
   const items = input.items.slice(0, 10).map((item) => ({
@@ -135,28 +158,11 @@ export async function sendListPicker(input: { to: string; body: string; button: 
     description: item.description.slice(0, 72),
   }))
   if (!items.length) return false
-  const created = await fetch("https://content.twilio.com/v1/Content", {
-    method: "POST",
-    headers: { Authorization: auth.basic, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      friendly_name: `linbot_list_${Date.now()}`,
-      language: "he",
-      types: {
-        "twilio/list-picker": {
-          body: input.body.slice(0, 1024),
-          button: input.button.slice(0, 20),
-          items,
-        },
-      },
-    }),
-  })
-  if (!created.ok) {
-    console.error("[whatsapp:list] create failed", created.status, (await created.text()).slice(0, 400))
-    return false
-  }
-  const json = (await created.json()) as { sid?: string }
-  if (!json.sid) return false
-  const sent = (await sendContentTemplate({ to: input.to, contentSid: json.sid, variables: {} })).ok
+
+  // אם קיים contentSid (או תפריט ראשי), שולחים ישירות בלי ליצור תבנית חדשה ב-Twilio
+  const targetSid = input.contentSid || MAIN_MENU_CONTENT_SID
+  const sent = (await sendContentTemplate({ to: input.to, contentSid: targetSid, variables: {} })).ok
+
   if (sent) {
     noteOutbound(
       input.to,
