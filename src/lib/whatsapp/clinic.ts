@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma"
 import { cancellationFeeTextOf } from "@/lib/treatment-policy"
 import { phoneKey } from "@/lib/whatsapp/phone"
 import { formatDateIL, formatTimeIL, hoursUntil, jerusalemParts, jerusalemWeekday, zonedDate } from "@/lib/whatsapp/time"
-import { BOOKED_CONTENT_SID, publicOrigin, sendContentAttempts, sendContentTemplate, sendTextMessage } from "@/lib/whatsapp/content"
+import { BOOKED_CONTENT_SID, publicOrigin, sendContentTemplate, sendTextMessage } from "@/lib/whatsapp/content"
 import { saveOutbound } from "@/lib/whatsapp/transcript"
 
 const ACTIVE = ["RESERVED", "CONFIRMED"]
@@ -168,18 +168,19 @@ export async function saveSyncedAppointment(input: AppointmentSync) {
 export async function sendBookedTemplate(appointment: AppointmentRow) {
   const claimed = await claimReminder(appointment.id, "booked")
   if (!claimed) return false
-  const body = {
-    "1": appointment.client.name,
-    "2": appointment.treatment.name,
+  const variables = {
+    "1": templateText(appointment.client.name, "לקוחה"),
+    "2": templateText(appointment.treatment.name, "טיפול"),
     "3": formatDateIL(appointment.start),
     "4": formatTimeIL(appointment.start),
     "5": String(appointment.treatment.cancellationWindowHours || 24),
-    "6": appointment.clinic.name,
+    "6": templateText(appointment.clinic.name, "אורטל ביטון"),
+    "7": calendarToken(appointment.id),
   }
-  const sent = await sendContentAttempts({
+  const sent = await sendContentTemplate({
     to: appointment.client.phone,
     contentSid: BOOKED_CONTENT_SID,
-    attempts: [{ ...body, "7": appointment.id }, body],
+    variables,
   })
   const text = bookedPlainText(appointment)
   if (!sent.ok) {
@@ -200,6 +201,16 @@ export async function sendBookedTemplate(appointment: AppointmentRow) {
   }
   await saveOutbound(appointment.client, text)
   return true
+}
+
+function templateText(value: string, fallback: string) {
+  const text = value.replace(/\s+/g, " ").trim()
+  return text || fallback
+}
+
+function calendarToken(id: string) {
+  const token = id.trim().replace(/[^\w.-]/g, "")
+  return token || "appointment"
 }
 
 function bookedPlainText(appointment: AppointmentRow) {

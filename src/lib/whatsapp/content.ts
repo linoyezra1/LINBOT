@@ -9,9 +9,9 @@ export function publicOrigin() {
 export const MAIN_MENU_CONTENT_SID =
   process.env.TWILIO_MAIN_MENU_CONTENT_SID || "HXbd3f6d000c703c7331f8a2dda4720ef8"
 
-// appointment_booked_confirmation: approved Utility WhatsApp card, business-initiated.
+// appointment_booked_confirmation: WhatsApp card, Hebrew, variables {{1}}..{{7}}.
 export const BOOKED_CONTENT_SID =
-  process.env.TWILIO_CONTENT_APPOINTMENT_BOOKED || "HX2680d6298bd8557f74d8e5619beccd10"
+  process.env.TWILIO_CONTENT_APPOINTMENT_BOOKED || "HX713abde7d39e23fd78e4f8fe91ce8ca5"
 
 // LINBOT Messaging Service SID
 export const MESSAGING_SERVICE_SID =
@@ -84,15 +84,10 @@ export async function sendContentTemplate(input: {
 
   const fields: Record<string, string> = {
     To: to,
+    From: from.startsWith("whatsapp:") ? from : whatsappAddress(from),
     ContentSid: input.contentSid,
   }
-
-  // שימוש ב-MessagingServiceSid (נדרש ליציבות בשליחת תבניות ContentSid ב-Twilio)
-  if (MESSAGING_SERVICE_SID) {
-    fields.MessagingServiceSid = MESSAGING_SERVICE_SID
-  } else {
-    fields.From = from.startsWith("whatsapp:") ? from : whatsappAddress(from)
-  }
+  if (MESSAGING_SERVICE_SID) fields.MessagingServiceSid = MESSAGING_SERVICE_SID
 
   if (Object.keys(input.variables).length) {
     fields.ContentVariables = JSON.stringify(input.variables)
@@ -113,6 +108,9 @@ export async function sendContentTemplate(input: {
       status: response.status,
       errorCode: parts.errorCode,
       contentSid: input.contentSid,
+      from: fields.From,
+      messagingServiceSid: fields.MessagingServiceSid || "",
+      variables: input.variables,
       detail: parts.message.slice(0, 500),
     })
     return { ok: false, detail, status: response.status, errorCode: parts.errorCode }
