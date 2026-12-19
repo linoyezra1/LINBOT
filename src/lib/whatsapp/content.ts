@@ -9,9 +9,34 @@ export function publicOrigin() {
 export const MAIN_MENU_CONTENT_SID =
   process.env.TWILIO_MAIN_MENU_CONTENT_SID || "HXbd3f6d000c703c7331f8a2dda4720ef8"
 
+const STALE_BOOKED_SIDS = new Set([
+  "HX713abde7d39e23fd78e4f8fe91ce8ca5",
+  "HX2680d6298bd8557f74d8e5619beccd10",
+])
+
+function contentSid(envValue: string | undefined, fallback: string, stale: Set<string> = new Set()) {
+  const value = (envValue || "").trim()
+  if (!value || stale.has(value)) {
+    if (value && stale.has(value)) {
+      console.warn("[whatsapp:template] stale content sid replaced", { stale: value, using: fallback })
+    }
+    return fallback
+  }
+  return value
+}
+
 // appointment_booked_confirmation: WhatsApp card, Hebrew, variables {{1}}..{{7}}.
-export const BOOKED_CONTENT_SID =
-  process.env.TWILIO_CONTENT_APPOINTMENT_BOOKED || "HX713abde7d39e23fd78e4f8fe91ce8ca5"
+export const BOOKED_CONTENT_SID = contentSid(
+  process.env.TWILIO_CONTENT_APPOINTMENT_BOOKED,
+  "HX4643ed474bddc7cbdfff385daaa9d2a5",
+  STALE_BOOKED_SIDS,
+)
+
+// twilio_content_reminder_24h: Quick reply, Hebrew, variables {{1}}..{{5}}.
+export const REMINDER_24H_CONTENT_SID = contentSid(
+  process.env.TWILIO_CONTENT_REMINDER_24H,
+  "HX0f62da9328dba17f45af964aa074f096",
+)
 
 // LINBOT Messaging Service SID
 export const MESSAGING_SERVICE_SID =
@@ -65,6 +90,10 @@ export function twilioErrorParts(detail: string) {
 
 export function variablesRejected(detail: string) {
   return /21656|content variable|variables parameter/i.test(detail)
+}
+
+export function templateUnavailable(result: ContentSendResult) {
+  return !result.ok && /63027|63016|21656|not approved|does not exist|missing content sid/i.test(`${result.errorCode || ""} ${result.detail}`)
 }
 
 export async function sendContentTemplate(input: {
@@ -133,7 +162,7 @@ export async function sendContentAttempts(input: {
 
 export type ListItem = { id: string; title: string; description: string }
 
-function twilioAuth() {
+export function twilioAuth() {
   const accountSid = process.env.TWILIO_ACCOUNT_SID || ""
   const token = process.env.TWILIO_AUTH_TOKEN || ""
   if (!accountSid || !token) return null
@@ -163,6 +192,40 @@ export async function sendTextMessage(to: string, text: string) {
       to: address,
       detail: parts.message.slice(0, 500),
     })
+  }
+  return response.ok
+}
+
+export async function sendMediaMessage(to: string, text: string, mediaUrl: string) {
+  const auth = twilioAuth()
+  const address = whatsappAddress(to)
+  const from = process.env.TWILIO_WHATSAPP_FROM || "whatsapp:+972552636703"
+  if (!auth || !address || !mediaUrl) return false
+  const body = new URLSearchParams({
+    From: from.startsWith("whatsapp:") ? from : whatsappAddress(from),
+    To: address,
+    Body: text,
+    MediaUrl: mediaUrl,
+  })
+  const service = MESSAGING_SERVICE_SID
+  if (service) body.set("MessagingServiceSid", service)
+  const response = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${auth.accountSid}/Messages.json`, {
+    method: "POST",
+    headers: { Authorization: auth.basic, "Content-Type": "application/x-www-form-urlencoded" },
+    body,
+  })
+  if (!response.ok) {
+    const detail = await response.text()
+    const parts = twilioErrorParts(detail)
+    console.error("[whatsapp:media] failed", {
+      status: response.status,
+      errorCode: parts.errorCode,
+      to: address,
+      mediaUrl,
+      detail: parts.message.slice(0, 500),
+    })
+  } else {
+    console.log("[whatsapp:media] sent", { to: address, mediaUrl })
   }
   return response.ok
 }

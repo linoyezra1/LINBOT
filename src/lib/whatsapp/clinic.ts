@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma"
 import { cancellationFeeTextOf } from "@/lib/treatment-policy"
 import { phoneKey } from "@/lib/whatsapp/phone"
 import { formatDateIL, formatTimeIL, hoursUntil, jerusalemParts, jerusalemWeekday, zonedDate } from "@/lib/whatsapp/time"
-import { BOOKED_CONTENT_SID, publicOrigin, sendContentTemplate, sendTextMessage } from "@/lib/whatsapp/content"
+import { BOOKED_CONTENT_SID, REMINDER_24H_CONTENT_SID, publicOrigin, sendContentTemplate, sendTextMessage, templateUnavailable } from "@/lib/whatsapp/content"
 import { protocolJsonOf } from "@/lib/whatsapp/intake"
 import { saveOutbound } from "@/lib/whatsapp/transcript"
 
@@ -213,6 +213,8 @@ export async function sendBookedTemplate(appointment: AppointmentRow) {
       status: sent.status || 0,
       errorCode: sent.errorCode || "",
       contentSid: BOOKED_CONTENT_SID,
+      fallback: "text",
+      unavailable: templateUnavailable(sent),
       detail: sent.detail.slice(0, 500),
     })
     const plain = await sendTextMessage(appointment.client.phone, text)
@@ -238,13 +240,15 @@ function calendarToken(id: string) {
   return token || "appointment"
 }
 
-function bookedPlainText(appointment: AppointmentRow) {
+export function bookedPlainText(appointment: AppointmentRow) {
   const when = appointmentWhen(appointment.start)
+  const day = HEBREW_DAYS[jerusalemWeekday(appointment.start)]
   const hours = appointment.treatment.cancellationWindowHours || 24
+  const address = appointment.clinic.address ? `\nכתובת: ${appointment.clinic.address}` : ""
   return [
-    `היי ${appointment.client.name}, נקבע עבורך תור ל-${appointment.treatment.name} בתאריך ${when.date} בשעה ${when.time}.`,
-    `שימי לב: במידה ויש שינויים ניתן לעדכן כאן בהודעה עד ${hours} שעות לפני הטיפול.`,
-    `${appointment.clinic.name} מחכה לראותך!`,
+    `קבעתי לך תור ל-${appointment.treatment.name} ביום ${day} בתאריך ${when.date} בשעה ${when.time}.`,
+    `${appointment.clinic.name}${address}`,
+    `שינוי או ביטול אפשר לעדכן כאן בהודעה עד ${hours} שעות לפני הטיפול.`,
     `הוספה ליומן: ${publicOrigin()}/api/calendar/${appointment.id}`,
   ].join("\n")
 }
@@ -284,6 +288,79 @@ export async function upcomingAppointment(clientId: string) {
     orderBy: { start: "asc" },
     include: appointmentInclude,
   })
+}
+
+export function slotLine(start: Date) {
+  const parts = jerusalemParts(start)
+  const day = HEBREW_DAYS[jerusalemWeekday(start)]
+  return `${String(parts.day).padStart(2, "0")}/${String(parts.month).padStart(2, "0")} יום ${day} שעה ${formatTimeIL(start)}`
+}
+
+export async function listOpenSlots(input: {
+  tenantId: string
+  treatmentId: string
+  hoursJson: string
+  excludeAppointmentId?: string
+  limit?: number
+  onDate?: { year: number; month: number; day: number }
+}) {
+  let hours: ClinicHours[] = []
+  try {
+    const parsed = JSON.parse(input.hoursJson) as ClinicHours[]
+    if (Array.isArray(parsed)) hours = parsed
+  } catch {
+    hours = []
+  }
+  const treatment = input.treatmentId
+    ? await prisma.clinicTreatment.findUnique({ where: { id: input.treatmentId } })
+    : null
+  const durationMin = treatment?.durationMin || 60
+  const limit = input.limit || 6
+  const now = new Date()
+  const slots: Date[] = []
+  for (let offset = 0; offset < 21 && slots.length < limit; offset += 1) {
+    const probe = new Date(now.getTime() + offset * 86400000)
+    const parts = jerusalemParts(probe)
+    if (input.onDate && (parts.year !== input.onDate.year || parts.month !== input.onDate.month || parts.day !== input.onDate.day)) continue
+    const weekday = jerusalemWeekday(probe)
+    const day = hours.find((item) => item.day === weekday)
+    if (!day || day.closed) continue
+    const open = clockMinutes(day.open)
+    const close = clockMinutes(day.close)
+    for (let minute = open; minute + durationMin <= close && slots.length < limit; minute += 30) {
+      const start = composeStart(parts.year, parts.month, parts.day, Math.floor(minute / 60), minute % 60)
+      if (start.getTime() <= now.getTime()) continue
+      const placed = await placeOnCalendar({
+        tenantId: input.tenantId,
+        treatmentId: input.treatmentId,
+        start,
+        durationMin,
+        excludeAppointmentId: input.excludeAppointmentId,
+      })
+      if (placed.ok) slots.push(start)
+    }
+  }
+  return slots
+}
+
+export async function slotPromptText(input: {
+  tenantId: string
+  treatmentId: string
+  hoursJson: string
+  excludeAppointmentId?: string
+  lead?: string
+}) {
+  const slots = await listOpenSlots(input)
+  const lines = slots.map(slotLine)
+  return [
+    input.lead || "",
+    "התורים הקרובים הפנויים:",
+    lines.length ? lines.join("\n") : "אין כרגע שעות פנויות בשבועיים הקרובים.",
+    "",
+    "אם יש תאריך ושעה ספציפיים שאת רוצה — תכתבי ואבדוק אם יש מקום ביומן, למשל 12/12 בשעה 17:30.",
+  ]
+    .filter((line, index) => line || index > 0)
+    .join("\n")
 }
 
 export function openDayLines(hoursJson: string, now = new Date()) {
@@ -441,11 +518,13 @@ export async function decideBrowReview(id: string, approved: boolean) {
   }
   const clinic = await prisma.clinicProfile.findUnique({ where: { tenantId: review.tenantId } })
   await setConversation(review.clientId, "choose_day", "", "", review.treatmentId)
-  const days = openDayLines(clinic?.hoursJson || "[]")
-  const sent = await sendTextMessage(
-    review.client.phone,
-    `מצוין, בדקנו והגבה מתאימה. עכשיו אפשר לקבוע את הטיפול. לאיזה יום תרצי לתאם?${days ? ` ${days}` : ""} כתבי תאריך כמו 15/12.`,
-  )
+  const prompt = await slotPromptText({
+    tenantId: review.tenantId,
+    treatmentId: review.treatmentId,
+    hoursJson: clinic?.hoursJson || "[]",
+    lead: "מצוין, בדקנו והגבה מתאימה. עכשיו אפשר לקבוע את הטיפול.",
+  })
+  const sent = await sendTextMessage(review.client.phone, prompt)
   if (!sent) console.error("[whatsapp:review] approve text failed", { id, clientId: review.clientId })
   return { ok: true as const }
 }
@@ -563,13 +642,17 @@ export async function bookReplacement(input: {
     },
     include: appointmentInclude,
   })
+  await prisma.clinicAppointment.update({
+    where: { id: input.source.id },
+    data: { status: "CANCELLED" },
+  })
   await prisma.clinicClient.update({
     where: { id: input.source.clientId },
     data: { botStep: "idle", pendingDate: "", activeAppointmentId: created.id, selectedTreatmentId: "" },
   })
   const notified = await sendBookedTemplate(created)
   await notifyManager(created, "manager_booked", managerNoticeText(created, "נקבע תור חדש", "נקבע מוואטסאפ"))
-  return { ok: true as const, appointment: created, notified }
+  return { ok: true as const, appointment: created, previous: input.source, notified }
 }
 
 export function withinHours(hoursJson: string, start: Date) {
@@ -610,7 +693,7 @@ export async function sweepReminders(now = new Date()) {
     if (isTomorrow(appointment.start, now) && hours > 2) {
       await sendReminder(appointment, "reminder_24h", {
         to: appointment.client.phone,
-        contentSid: process.env.TWILIO_CONTENT_REMINDER_24H || "",
+        contentSid: REMINDER_24H_CONTENT_SID,
         variables: {
           "1": appointment.client.name,
           "2": formatDateIL(appointment.start),
@@ -658,7 +741,7 @@ async function sendReminder(
   const text =
     kind === "reminder_2h"
       ? `היי ${vars["1"]}, תזכורת לתור שלך היום בעוד שעתיים, בשעה ${vars["2"]}, עבור ${vars["3"]}. ${vars["4"]} מחכה לראותך!${vars["5"] ? `\nניווט: https://waze.com/ul?q=${vars["5"]}` : ""}`
-      : `היי ${vars["1"]}, תזכורת לתור שלך מחר, בתאריך ${vars["2"]} בשעה ${vars["3"]}, עבור ${vars["4"]}. ${vars["5"]} מחכה לראותך! אפשר לאשר הגעה או לבקש לשנות.`
+      : `היי ${vars["1"]}, תזכורת לתור שלך מחר, בתאריך ${vars["2"]} בשעה ${vars["3"]}, עבור ${vars["4"]}. ${vars["5"]} מחכה לראותך! נא לאשר הגעה: כתבי מאשרת הגעה, או מבקשת להזיז/לבטל.`
   let delivered = false
   if (!message.contentSid) {
     console.warn("[whatsapp:reminder] no content sid, sending text", { kind, appointmentId: appointment.id })
@@ -670,6 +753,9 @@ async function sendReminder(
         kind,
         status: sent.status || 0,
         errorCode: sent.errorCode || "",
+        contentSid: message.contentSid,
+        fallback: "text",
+        unavailable: templateUnavailable(sent),
         detail: sent.detail.slice(0, 500),
       })
     }

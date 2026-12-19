@@ -12,10 +12,11 @@ export function DeclareView() {
   const params = useParams<{ clientId: string }>()
   const search = useSearchParams()
   const appointmentId = search.get("appointment") ?? undefined
+  const treatmentQuery = search.get("treatment") ?? undefined
   const { data, signDeclaration } = useApp()
   const client = data.clients.find((item) => item.id === params.clientId)
   const appointment = data.appointments.find((item) => item.id === appointmentId)
-  const treatment = data.treatments.find((item) => item.id === appointment?.treatmentId)
+  const treatment = data.treatments.find((item) => item.id === (appointment?.treatmentId || treatmentQuery))
   const declarationItems = treatment?.declarationItems?.length ? treatment.declarationItems : data.protocols.declarationItems
   const declarationIntro = treatment?.declarationIntro || data.protocols.declarationIntro
   const existing = data.declarations.find((item) => item.clientId === params.clientId && item.appointmentId === appointmentId)

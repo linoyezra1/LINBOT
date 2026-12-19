@@ -18,17 +18,19 @@ import {
   futureAppointments,
   markConfirmed,
   markRescheduling,
-  openDayLines,
+  bookedPlainText,
+  listOpenSlots,
   portfolioImages,
   portfolioMediaUrl,
   saveInquiry,
   setConversation,
+  slotPromptText,
   upcomingAppointment,
   withinHours,
 } from "@/lib/whatsapp/clinic"
-import { emptyTwiml, MAIN_MENU_CONTENT_SID, menuFallbackTwiml, portfolioTwiml, publicOrigin, sendContentAttempts, sendTextMessage, twimlMessages } from "@/lib/whatsapp/content"
+import { emptyTwiml, MAIN_MENU_CONTENT_SID, menuFallbackTwiml, portfolioTwiml, publicOrigin, sendContentAttempts, sendMediaMessage, sendTextMessage, twimlMessages } from "@/lib/whatsapp/content"
 import { blockingDeclarations, declarationMessage, parseProtocol } from "@/lib/whatsapp/intake"
-import { jerusalemParts } from "@/lib/whatsapp/time"
+import { formatTimeIL, jerusalemParts } from "@/lib/whatsapp/time"
 import { customerLine, noteInbound, noteOutbound, twimlBodies, withTranscript } from "@/lib/whatsapp/transcript"
 
 const HEALTH_NOTE =
@@ -86,7 +88,7 @@ async function dispatchReply(input: {
   if (choice === "MENU_ASK_MANAGER") return askManagerPrompt(client.id, manager)
   if (choice === "MENU_PORTFOLIO") return sendPortfolio(client.id, clinic.tenantId, clinic.name, clinic.portfolioUrl)
 
-  if (choice === "CONFIRM_APPOINTMENT" || (!choice && client.botStep === "idle" && isPositive(text) && upcoming)) {
+  if (isConfirmChoice(choice) || (!choice && client.botStep === "idle" && isPositive(text) && upcoming)) {
     if (!upcoming) return twimlMessages(["לא מצאתי תור פעיל לאישור."])
     return confirmArrival(upcoming)
   }
@@ -94,7 +96,7 @@ async function dispatchReply(input: {
     await setConversation(client.id, "idle", "", upcoming?.id || client.activeAppointmentId)
     return twimlMessages(["התור נשאר כמו שהוא. מחכים לך."])
   }
-  if (choice === "RESCHEDULE_APPOINTMENT" || (!choice && client.botStep === "idle" && isRescheduleText(text))) {
+  if (isRescheduleChoice(choice) || (!choice && client.botStep === "idle" && isRescheduleText(text))) {
     if (!upcoming) return twimlMessages(["לא מצאתי תור פעיל לשינוי. כתבי תפריט כדי לקבוע תור חדש."])
     return startReschedule(upcoming)
   }
@@ -115,7 +117,9 @@ async function dispatchReply(input: {
   if (client.botStep === "choose_appointment" || client.botStep === "pick_reschedule") {
     return chooseListedAppointment(client.id, client.botStep, text, choice)
   }
-  if (client.botStep === "choose_day") return chooseDay(client.id, client.activeAppointmentId, text, clinic.hoursJson)
+  if (client.botStep === "choose_day") {
+    return chooseDay(client.id, client.activeAppointmentId, client.selectedTreatmentId, text, clinic.hoursJson, clinic.tenantId)
+  }
   if (client.botStep === "choose_time") {
     return chooseTime(client.id, client.activeAppointmentId, client.selectedTreatmentId, client.pendingDate, text, clinic.hoursJson, clinic.tenantId)
   }
@@ -142,7 +146,7 @@ async function sendTreatmentList(clientId: string, tenantId: string, clinicName:
   const treatments = await activeTreatments(tenantId)
   if (!treatments.length) return twimlMessages([`ב${clinicName || "קליניקה"} עדיין אין טיפולים פעילים לקביעה. כתבי תפריט כדי לחזור.`])
   await setConversation(clientId, "choose_treatment")
-  const lines = treatments.slice(0, 10).map((treatment, index) => `${index + 1}. ${treatment.name} — ${treatment.price} ₪, ${treatment.durationMin} דק׳`)
+  const lines = treatments.slice(0, 10).map((treatment, index) => `${index + 1}. ${treatment.name} — ${treatment.price} ₪`)
   return twimlMessages([`איזה טיפול לקבוע?\n${lines.join("\n")}\nכתבי את המספר או את שם הטיפול.`])
 }
 
@@ -263,7 +267,7 @@ async function answerChangeChoice(clientId: string, appointmentId: string, text:
   if (isNewTimeWord(text)) {
     await markRescheduling(appointment.id)
     await setConversation(clientId, "choose_day", "", appointment.id)
-    return dayPrompt(hoursJson)
+    return dayPrompt(hoursJson, appointment.tenantId, appointment.treatmentId, appointment.id)
   }
   return twimlMessages(['כתבי "ביטול" כדי לבטל את התור, או "מועד חדש" כדי לבחור יום אחר.'])
 }
@@ -307,13 +311,13 @@ async function acceptFeeAndRebook(appointment: AppointmentRow) {
     appointmentId: appointment.id,
     body: `${appointment.client.name} בחרה להמשיך בשינוי או בביטול של התור ל-${appointment.treatment.name} בכפוף לדמי הביטול.`,
   })
-  return dayPrompt(appointment.clinic.hoursJson, "עדכנתי את הסטודיו. בואי נקבע מועד חדש בכפוף לדמי הביטול.")
+  return dayPrompt(appointment.clinic.hoursJson, appointment.tenantId, appointment.treatmentId, appointment.id, "עדכנתי את הסטודיו. בואי נקבע מועד חדש בכפוף לדמי הביטול.")
 }
 
 async function advanceIntake(clientId: string, treatmentId: string, hoursJson: string, done: "start" | "declaration" | "screening" | "photo") {
   const { prisma } = await import("@/lib/prisma")
   const treatment = treatmentId ? await prisma.clinicTreatment.findUnique({ where: { id: treatmentId } }) : null
-  if (!treatment) return dayPrompt(hoursJson)
+  if (!treatment) return twimlMessages(["לא מצאתי את הטיפול. כתבי תפריט."])
   const protocol = parseProtocol(treatment.protocolJson)
   const prior = await prisma.clinicAppointment.count({ where: { clientId, treatmentId, status: "COMPLETED" } })
   const firstVisit = prior === 0
@@ -323,7 +327,11 @@ async function advanceIntake(clientId: string, treatmentId: string, hoursJson: s
   const askPhoto = protocol.protocol === "micropigmentation" && firstVisit
   if (done === "start" && hasDeclaration) {
     await setConversation(clientId, "health_declaration", "", "", treatmentId)
-    return twimlMessages([declarationMessage(treatment.name, protocol)])
+    const link = `${publicOrigin()}/declare/${clientId}?treatment=${encodeURIComponent(treatmentId)}`
+    if (!protocol.declarationItems.length) {
+      console.warn("[whatsapp:intake] declaration items missing", { treatmentId, requiresHealthDeclaration: treatment.requiresHealthDeclaration })
+    }
+    return twimlMessages([`${declarationMessage(treatment.name, protocol)}\n\nקישור להצהרה המלאה:\n${link}`])
   }
   if ((done === "start" || done === "declaration") && askScreening) {
     await setConversation(clientId, "screening", "0", "", treatmentId)
@@ -334,7 +342,7 @@ async function advanceIntake(clientId: string, treatmentId: string, hoursJson: s
     return twimlMessages(["לפני קביעת התור שלחי תמונה ברורה של הגבות, בלי איפור. התמונה נשלחת למנהלת לאישור."])
   }
   await setConversation(clientId, "choose_day", "", "", treatmentId)
-  return dayPrompt(hoursJson, "עכשיו אפשר לקבוע את הטיפול.")
+  return dayPrompt(hoursJson, treatment.tenantId, treatmentId, "", "עכשיו אפשר לקבוע את הטיפול.")
 }
 
 async function answerDeclaration(
@@ -411,36 +419,71 @@ async function receivePhoto(
   if (!mediaUrl) return twimlMessages(["שלחי את תמונת הגבות כאן בהודעה, בלי איפור."])
   const { prisma } = await import("@/lib/prisma")
   const treatment = await prisma.clinicTreatment.findUnique({ where: { id: client.selectedTreatmentId } })
-  await createBrowReview({
+  const review = await createBrowReview({
     tenantId: client.tenantId,
     clientId: client.id,
     treatmentId: client.selectedTreatmentId,
     imageUrl: mediaUrl,
   })
   await setConversation(client.id, "await_manager", "", "", client.selectedTreatmentId)
+  const photoUrl = `${publicOrigin()}/api/clinic/reviews/${review.id}/media`
   if (managerPhone) {
-    const sent = await sendTextMessage(
-      managerPhone,
-      `תמונת גבות לאישור מ-${client.name} (${client.phone}) לטיפול ${treatment?.name || ""}. לאישור היכנסי למערכת.`,
-    )
-    if (!sent) console.error("[whatsapp:photo] manager text failed", { clientId: client.id })
+    const caption = `תמונת גבות לאישור מ-${client.name} (${client.phone}) לטיפול ${treatment?.name || ""}. לאישור היכנסי למערכת.`
+    const sent = await sendMediaMessage(managerPhone, caption, photoUrl)
+    console.log("[whatsapp:photo] manager media", { clientId: client.id, reviewId: review.id, sent, photoUrl })
+    if (!sent) {
+      const textSent = await sendTextMessage(managerPhone, `${caption}\n${photoUrl}`)
+      if (!textSent) console.error("[whatsapp:photo] manager text failed", { clientId: client.id, reviewId: review.id })
+    }
   } else {
-    console.warn("[whatsapp:photo] no manager phone", { clientId: client.id })
+    console.warn("[whatsapp:photo] no manager phone", { clientId: client.id, reviewId: review.id })
   }
   return twimlMessages([`התמונה התקבלה ונשלחה ל${managerName} לאישור. נמשיך לקביעת השעה ברגע שיהיה מענה.`])
 }
 
-function dayPrompt(hoursJson: string, lead = "אין בעיה! בואי נקבע לך מועד חדש.") {
-  const days = openDayLines(hoursJson)
-  return twimlMessages([`${lead} לאיזה יום תרצי לתאם?${days ? ` ${days}` : ""} כתבי תאריך כמו 15/12.`])
+async function dayPrompt(hoursJson: string, tenantId: string, treatmentId: string, appointmentId = "", lead = "") {
+  const text = await slotPromptText({ tenantId, treatmentId, hoursJson, excludeAppointmentId: appointmentId || undefined, lead })
+  return twimlMessages([text])
 }
 
-async function chooseDay(clientId: string, appointmentId: string, text: string, hoursJson: string) {
+async function chooseDay(
+  clientId: string,
+  appointmentId: string,
+  treatmentId: string,
+  text: string,
+  hoursJson: string,
+  tenantId: string,
+) {
+  const source = appointmentId ? await appointmentById(appointmentId) : null
+  const resolvedTreatment = treatmentId || source?.treatmentId || ""
   const parsed = parseDate(text)
-  if (!parsed) return dayPrompt(hoursJson, "בואי נבחר יום.")
+  if (!parsed) return dayPrompt(hoursJson, tenantId, resolvedTreatment, appointmentId, "בואי נבחר יום.")
+  const endOfDay = composeStart(parsed.year, parsed.month, parsed.day, 23, 59)
+  if (endOfDay.getTime() < Date.now()) {
+    return dayPrompt(hoursJson, tenantId, resolvedTreatment, appointmentId, "התאריך הזה כבר עבר. אפשר לבחור רק תאריך ושעה שעוד לא חלפו.")
+  }
   const stamp = `${parsed.year}-${String(parsed.month).padStart(2, "0")}-${String(parsed.day).padStart(2, "0")}`
-  await setConversation(clientId, "choose_time", stamp, appointmentId)
-  return twimlMessages([`מעולה, ${String(parsed.day).padStart(2, "0")}/${String(parsed.month).padStart(2, "0")}. באיזו שעה? למשל 10:30.`])
+  const clock = text.match(/(\d{1,2}):(\d{2})/)
+  if (clock) {
+    await setConversation(clientId, "choose_time", stamp, appointmentId, resolvedTreatment)
+    return chooseTime(clientId, appointmentId, resolvedTreatment, stamp, `${clock[1]}:${clock[2]}`, hoursJson, tenantId)
+  }
+  const sameDay = await listOpenSlots({
+    tenantId,
+    treatmentId: resolvedTreatment,
+    hoursJson,
+    excludeAppointmentId: appointmentId || undefined,
+    limit: 16,
+    onDate: parsed,
+  })
+  const hours = sameDay.map((slot) => formatTimeIL(slot)).join(", ")
+  const dayLabel = `${String(parsed.day).padStart(2, "0")}/${String(parsed.month).padStart(2, "0")}`
+  if (!sameDay.length) {
+    await setConversation(clientId, "choose_day", "", appointmentId, resolvedTreatment)
+    return dayPrompt(hoursJson, tenantId, resolvedTreatment, appointmentId, `ביום ${dayLabel} אין שעה פנויה.`)
+  }
+  await setConversation(clientId, "choose_time", stamp, appointmentId, resolvedTreatment)
+  return twimlMessages([`מעולה, ${dayLabel}. שעות פנויות: ${hours}. כתבי שעה, למשל ${formatTimeIL(sameDay[0])}.`])
 }
 
 async function chooseTime(
@@ -452,36 +495,54 @@ async function chooseTime(
   hoursJson: string,
   tenantId: string,
 ) {
+  const typedDate = parseDate(text)
   const time = parseTime(text)
   if (!time) return twimlMessages(["כתבי שעה כמו 10:30."])
-  const [year, month, day] = pendingDate.split("-").map((part) => Number(part))
+  const source = appointmentId ? await appointmentById(appointmentId) : null
+  const resolvedTreatment = treatmentId || source?.treatmentId || ""
+  if (typedDate) {
+    const typedEnd = composeStart(typedDate.year, typedDate.month, typedDate.day, 23, 59)
+    if (typedEnd.getTime() < Date.now()) {
+      return dayPrompt(hoursJson, tenantId, resolvedTreatment, appointmentId, "התאריך הזה כבר עבר. אפשר לבחור רק תאריך ושעה שעוד לא חלפו.")
+    }
+  }
+  const [year, month, day] = (typedDate
+    ? [typedDate.year, typedDate.month, typedDate.day]
+    : pendingDate.split("-").map((part) => Number(part))) as number[]
   if (!year || !month || !day) {
-    await setConversation(clientId, "choose_day", "", appointmentId)
-    return dayPrompt(hoursJson, "בואי נתחיל מהתאריך.")
+    await setConversation(clientId, "choose_day", "", appointmentId, resolvedTreatment)
+    return dayPrompt(hoursJson, tenantId, resolvedTreatment, appointmentId, "בואי נתחיל מהתאריך.")
   }
   const start = composeStart(year, month, day, time.hour, time.minute)
-  if (start.getTime() < Date.now()) return twimlMessages(["השעה הזו כבר עברה. כתבי שעה מאוחרת יותר."])
+  if (start.getTime() <= Date.now()) return twimlMessages(["השעה הזו כבר עברה. כתבי שעה מאוחרת יותר, או תאריך עתידי."])
   if (!withinHours(hoursJson, start)) return twimlMessages(["בשעה הזו הקליניקה סגורה. כתבי שעה אחרת בתוך שעות הפעילות."])
-  const source = appointmentId ? await appointmentById(appointmentId) : null
-  const booked = source
-    ? await bookReplacement({ source, start })
-    : treatmentId
-      ? await bookNewAppointment({
-          tenantId,
-          clientId,
-          treatmentId,
-          start,
-          durationMin: (await treatmentDuration(treatmentId)) || 60,
-        })
-      : { ok: false as const, reason: "taken" as const }
+  if (source) {
+    const moved = await bookReplacement({ source, start })
+    if (!moved.ok) {
+      if (moved.reason === "unassigned") return twimlMessages(["הטיפול הזה לא משויך לקוסמטיקאית ביומן. כתבי תפריט."])
+      return twimlMessages(["בשעה הזו כבר יש תור אצל הקוסמטיקאית של הטיפול. כתבי שעה אחרת."])
+    }
+    const oldWhen = appointmentWhen(moved.previous.start)
+    const nextWhen = appointmentWhen(moved.appointment.start)
+    return twimlMessages([
+      `מצוין! הזזנו את התור שהיה ל-${moved.previous.treatment.name} ב-${oldWhen.date} בשעה ${oldWhen.time} לתאריך ${nextWhen.date} בשעה ${nextWhen.time}.`,
+    ])
+  }
+  const booked = resolvedTreatment
+    ? await bookNewAppointment({
+        tenantId,
+        clientId,
+        treatmentId: resolvedTreatment,
+        start,
+        durationMin: (await treatmentDuration(resolvedTreatment)) || 60,
+      })
+    : { ok: false as const, reason: "taken" as const }
   if (!booked.ok) {
     if (booked.reason === "unassigned") return twimlMessages(["הטיפול הזה לא משויך לקוסמטיקאית ביומן. כתבי תפריט."])
     return twimlMessages(["בשעה הזו כבר יש תור אצל הקוסמטיקאית של הטיפול. כתבי שעה אחרת."])
   }
-  const when = appointmentWhen(booked.appointment.start)
-  const link = `${publicOrigin()}/api/calendar/${booked.appointment.id}`
-  if (booked.notified) return twimlMessages([`התור נשמר ל-${when.date} בשעה ${when.time}. שלחתי גם אישור עם פרטי התור.`])
-  return twimlMessages([`התור נשמר ל-${when.date} בשעה ${when.time}. האישור הנפרד לא יצא. להוספה ליומן: ${link}`])
+  if (booked.notified) return emptyTwiml()
+  return twimlMessages([bookedPlainText(booked.appointment)])
 }
 
 function resolveChoice(
@@ -491,11 +552,25 @@ function resolveChoice(
   const interactive = interactiveId(input.interactive || "")
   const raw = [input.listId, input.buttonPayload, interactive].map((value) => value.trim()).find(Boolean) || ""
   const mapped =
-    menuIdFromLabel(raw) || menuIdFromLabel(input.listTitle || "") || menuIdFromLabel(input.buttonText || "")
+    menuIdFromLabel(raw) || menuIdFromLabel(input.listTitle || "") || menuIdFromLabel(input.buttonText || "") || menuIdFromLabel(input.body || "")
   if (mapped && (!step || step === "idle" || /^(MENU_|SELECT_|CONFIRM_|KEEP_|RESCHEDULE_|ACCEPT_)/.test(mapped))) return mapped
-  if (raw) return raw
+  if (raw) return canonicalChoice(raw)
   if (step && step !== "idle") return ""
   return menuIdFromLabel(input.body || "")
+}
+
+function canonicalChoice(value: string) {
+  const text = value.trim()
+  if (text === "CONFIRM_APPOINTMEN" || text === "CONFIRM_APPOINTMENT") return "CONFIRM_APPOINTMENT"
+  return text
+}
+
+function isConfirmChoice(choice: string) {
+  return canonicalChoice(choice) === "CONFIRM_APPOINTMENT"
+}
+
+function isRescheduleChoice(choice: string) {
+  return choice === "RESCHEDULE_APPOINTMENT"
 }
 
 function interactiveId(raw: string) {
@@ -515,7 +590,8 @@ function interactiveId(raw: string) {
 
 function menuIdFromLabel(value: string) {
   const text = value.trim()
-  if (/^(MENU_|SELECT_|CONFIRM_|KEEP_|RESCHEDULE_|ACCEPT_)/.test(text)) return text
+  if (text === "CONFIRM_APPOINTMEN" || text === "CONFIRM_APPOINTMENT") return "CONFIRM_APPOINTMENT"
+  if (/^(MENU_|SELECT_|CONFIRM_|KEEP_|RESCHEDULE_|ACCEPT_)/.test(text)) return canonicalChoice(text)
   if (text === "MENU_MAIN" || /^תפריט$/i.test(text)) return "MENU_MAIN"
   if (/קביעת תור/.test(text)) return "MENU_BOOK_APPOINTMENT"
   if (/תורים הקרובים|התורים שלי/.test(text)) return "MENU_MY_APPOINTMENTS"
@@ -523,6 +599,7 @@ function menuIdFromLabel(value: string) {
   if (/^יש לי שאלה|^שאלה ל/.test(text)) return "MENU_ASK_MANAGER"
   if (/תיק עבודות/.test(text)) return "MENU_PORTFOLIO"
   if (/מאשרת הגעה/.test(text)) return "CONFIRM_APPOINTMENT"
+  if (/מבקשת להזיז|לשינוי התור|ביטול התור/.test(text)) return "RESCHEDULE_APPOINTMENT"
   return ""
 }
 
@@ -575,11 +652,11 @@ function statusLabel(status: string) {
 function catalogAnswer(question: string, treatments: { name: string; price: number; durationMin: number }[]) {
   if (/מה המחיר|כמה עולה|מחירון|מחיר/.test(question)) {
     if (!treatments.length) return null
-    return treatments.map((item) => `${item.name}: ${item.price} ₪, ${item.durationMin} דק׳`).join("\n")
+    return treatments.map((item) => `${item.name}: ${item.price} ₪`).join("\n")
   }
   const hit = treatments.find((item) => item.name && question.includes(item.name))
   if (!hit) return null
-  return `${hit.name}: ${hit.price} ₪, כ-${hit.durationMin} דקות.`
+  return `${hit.name}: ${hit.price} ₪.`
 }
 
 async function treatmentDuration(id: string) {
@@ -615,7 +692,8 @@ function questionTitle(manager: string) {
 }
 
 function isMenuWord(text: string) {
-  return /^(תפריט|menu)$/i.test(text.trim())
+  const value = text.trim().replace(/[!?.,]+$/g, "")
+  return /^(תפריט|menu)$/i.test(value) || /^(היי+|הי|שלום|hello|hi)$/i.test(value)
 }
 
 function isPositive(text: string) {
@@ -652,11 +730,17 @@ function parseDate(text: string) {
   let year = match[3] ? Number(match[3]) : now.year
   if (year < 100) year += 2000
   if (month < 1 || month > 12 || day < 1 || day > 31) return null
+  if (!match[3]) {
+    const endOfDay = composeStart(year, month, day, 23, 59)
+    if (endOfDay.getTime() < Date.now()) year += 1
+  }
   return { year, month, day }
 }
 
 function parseTime(text: string) {
-  const match = text.match(/(\d{1,2})[:.](\d{2})/)
+  const clock = text.match(/(\d{1,2}):(\d{2})/)
+  const dotted = !clock && !parseDate(text) ? text.match(/(\d{1,2})\.(\d{2})/) : null
+  const match = clock || dotted
   if (!match) return null
   const hour = Number(match[1])
   const minute = Number(match[2])

@@ -44,7 +44,7 @@ export function AppointmentPayCard({
   const [kind, setKind] = useState<"deposit" | "balance" | null>(null)
   const [method, setMethod] = useState<PaymentMethod>("bit")
   const [amount, setAmount] = useState("")
-  const [issue, setIssue] = useState(true)
+  const [issue, setIssue] = useState(false)
   const [busy, setBusy] = useState(false)
   const [editingPrice, setEditingPrice] = useState(false)
   const [priceDraft, setPriceDraft] = useState("")
@@ -57,7 +57,7 @@ export function AppointmentPayCard({
     setKind(next)
     setMethod((next === "deposit" ? appointment.depositPaymentMethod : appointment.balancePaymentMethod) || "bit")
     setAmount(String(next === "deposit" ? appointment.depositDue : balance))
-    setIssue(true)
+    setIssue(false)
   }
 
   function selectKind(next: "deposit" | "balance") {
@@ -317,7 +317,7 @@ export function AppointmentPayCard({
           <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-background p-3.5">
             <span>
               <span className="block text-sm font-medium">הפק קבלה אוטומטית ב-SmartBee</span>
-              <span className="mt-0.5 block text-xs text-muted-foreground">הקבלה תצורף לרשומת התור</span>
+              <span className="mt-0.5 block text-xs text-muted-foreground">אפשר לסמן את התור כשולם גם בלי קבלה</span>
             </span>
             <Checkbox checked={issue} onCheckedChange={(value) => setIssue(value === true)} />
           </label>

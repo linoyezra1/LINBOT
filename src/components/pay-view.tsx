@@ -5,6 +5,7 @@ import { useState } from "react"
 import { useParams, useSearchParams } from "next/navigation"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { formatMoney } from "@/lib/format"
 import { PAYMENT_METHODS, receiptPayment } from "@/lib/payments"
@@ -30,6 +31,7 @@ export function PayView() {
   const { data, recordPayment } = useApp()
   const [busy, setBusy] = useState(false)
   const [method, setMethod] = useState<PaymentMethod>("bit")
+  const [issue, setIssue] = useState(false)
   const [issuedPopup, setIssuedPopup] = useState<{ amount: number; link: string; sent: boolean; already: boolean } | null>(null)
   const appointment = data.appointments.find((item) => item.id === params.appointmentId)
   if (!appointment) return <p className="p-6 text-sm">קישור התשלום לא פעיל.</p>
@@ -49,7 +51,7 @@ export function PayView() {
       </p>
       <p className="text-3xl font-semibold tabular-nums tracking-tight">{formatMoney(amount)}</p>
       <p className="text-sm leading-relaxed text-muted-foreground">
-        אחרי שהתשלום נקלט מופקת קבלה לעוסק פטור, והקישור נשלח ללקוחה בוואטסאפ.
+        אפשר לסמן את התשלום כהתקבל. קבלה לעוסק פטור תופק רק אם מסמנים זאת במפורש.
       </p>
       {kind === "deposit" ? (
         <p className="rounded-xl border border-border bg-[#faf7fa] px-3 py-2 text-xs">גם בלי תשלום מיידי, התור נשאר שוריין ביומן.</p>
@@ -85,48 +87,62 @@ export function PayView() {
       {paid ? (
         <p className="text-sm font-medium text-primary">התשלום סומן כהתקבל.</p>
       ) : (
-        <Button
-          type="button"
-          className="w-full"
-          disabled={busy}
-          onClick={() => {
-            setBusy(true)
-            void requestReceipt({
-              tenantId: data.settings.tenantId,
-              appointmentId: appointment.id,
-              clientId: appointment.clientId,
-              kind,
-              customerName: client?.name || "לקוחה",
-              customerPhone: client?.phone,
-              description: `${treatment?.name || "טיפול"} · ${kind === "deposit" ? "מקדמה" : "יתרה"}`,
-              amount,
-              payment: receiptPayment(method, amount),
-              paymentMethod: method,
-            })
-              .then((receipt) => {
+        <div className="space-y-3">
+          <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-background p-3.5">
+            <span>
+              <span className="block text-sm font-medium">הפק קבלה אוטומטית ב-SmartBee</span>
+              <span className="mt-0.5 block text-xs text-muted-foreground">אפשר לסמן את התור כשולם גם בלי קבלה</span>
+            </span>
+            <Checkbox checked={issue} onCheckedChange={(value) => setIssue(value === true)} />
+          </label>
+          <Button
+            type="button"
+            className="w-full"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true)
+              const save = (receipt?: { documentIndex: number | null; linkToOriginal: string }) => {
                 recordPayment({
                   appointmentId: appointment.id,
                   kind,
                   method,
                   amount,
-                  receipt: {
-                    kind,
-                    amount,
-                    method,
-                    documentIndex: receipt.documentIndex,
-                    linkToOriginal: receipt.linkToOriginal,
-                  },
+                  receipt: receipt
+                    ? { kind, amount, method, documentIndex: receipt.documentIndex, linkToOriginal: receipt.linkToOriginal }
+                    : undefined,
                 })
-                if (receipt.linkToOriginal) {
-                  setIssuedPopup({ amount, link: receipt.linkToOriginal, sent: receipt.whatsappSent === true, already: receipt.alreadyIssued })
-                }
+              }
+              if (!issue) {
+                save()
+                toast.success("התשלום סומן כהתקבל.")
+                setBusy(false)
+                return
+              }
+              void requestReceipt({
+                tenantId: data.settings.tenantId,
+                appointmentId: appointment.id,
+                clientId: appointment.clientId,
+                kind,
+                customerName: client?.name || "לקוחה",
+                customerPhone: client?.phone,
+                description: `${treatment?.name || "טיפול"} · ${kind === "deposit" ? "מקדמה" : "יתרה"}`,
+                amount,
+                payment: receiptPayment(method, amount),
+                paymentMethod: method,
               })
-              .catch((error: unknown) => toast.error(error instanceof Error ? error.message : "הפקת הקבלה נכשלה."))
-              .finally(() => setBusy(false))
-          }}
-        >
-          {busy ? "מפיקים קבלה..." : "אישור תשלום"}
-        </Button>
+                .then((receipt) => {
+                  save(receipt)
+                  if (receipt.linkToOriginal) {
+                    setIssuedPopup({ amount, link: receipt.linkToOriginal, sent: receipt.whatsappSent === true, already: receipt.alreadyIssued })
+                  }
+                })
+                .catch((error: unknown) => toast.error(error instanceof Error ? error.message : "הפקת הקבלה נכשלה."))
+                .finally(() => setBusy(false))
+            }}
+          >
+            {busy ? "שומרים..." : issue ? "שמירת תשלום וקבלה" : "סימון כשולם"}
+          </Button>
+        </div>
       )}
       <Dialog open={!!issuedPopup} onOpenChange={(open) => !open && setIssuedPopup(null)}>
         <DialogContent className="max-w-sm rounded-3xl p-6 text-center" dir="rtl">

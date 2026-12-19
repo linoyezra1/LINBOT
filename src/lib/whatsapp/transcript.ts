@@ -14,6 +14,7 @@ const CHOICES: Record<string, string> = {
   MENU_ASK_MANAGER: "שאלה למנהלת",
   MENU_PORTFOLIO: "אשמח לראות תיק עבודות",
   CONFIRM_APPOINTMENT: "מאשרת הגעה",
+  CONFIRM_APPOINTMEN: "מאשרת הגעה",
   RESCHEDULE_APPOINTMENT: "מבקשת להזיז / לבטל",
   KEEP_APPOINTMENT: "להשאיר",
   ACCEPT_CANCELLATION_FEE: "להמשיך",
