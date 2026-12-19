@@ -1096,6 +1096,11 @@ export async function saveTreatmentCatalog(input: {
       ...(input.hours ? { hoursJson: JSON.stringify(input.hours) } : {}),
     },
   })
+  const keepIds = input.treatments.map((treatment) => treatment.id).filter(Boolean)
+  await prisma.clinicTreatment.updateMany({
+    where: keepIds.length ? { tenantId, id: { notIn: keepIds } } : { tenantId },
+    data: { active: false },
+  })
   for (const treatment of input.treatments) {
     await prisma.clinicTreatment.upsert({
       where: { id: treatment.id },

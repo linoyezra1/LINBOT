@@ -18,7 +18,7 @@ export async function POST(request: Request) {
     treatments?: AppointmentSync["treatment"][]
     calendars?: { id: string; name: string; phone?: string; treatmentIds: string[] }[]
   }) | null
-  if (body?.treatments?.length && !body.appointment?.id) {
+  if (Array.isArray(body?.treatments) && !body.appointment?.id) {
     try {
       await saveTreatmentCatalog({
         tenantId: body.tenantId || "clinic-lin",

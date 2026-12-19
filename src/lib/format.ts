@@ -55,6 +55,14 @@ export function formatWhen(iso: string) {
   }).format(new Date(iso))
 }
 
+export function formatMonth(value: string | Date) {
+  const d = typeof value === "string" ? new Date(value) : value
+  return new Intl.DateTimeFormat("he-IL", {
+    month: "long",
+    year: "numeric",
+  }).format(d)
+}
+
 export function formatDay(value: string | Date) {
   const d = typeof value === "string" ? new Date(value) : value
   return new Intl.DateTimeFormat("he-IL", {
