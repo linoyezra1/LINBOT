@@ -1,6 +1,6 @@
 import type { AppData, DayHours, ProtocolContent, ProtocolKind, Treatment } from "@/lib/types"
 import { defaultTreatmentColor } from "@/lib/treatment-color"
-import { defaultCancellationFeeText, protocolFieldsFromGlobal } from "@/lib/treatment-policy"
+import { DEFAULT_DECLARATION_CLOSING, DEFAULT_DECLARATION_INTRO, DEFAULT_DECLARATION_ITEMS, defaultCancellationFeeText, protocolFieldsFromGlobal } from "@/lib/treatment-policy"
 import { addDays, addMonths, ymd } from "@/lib/format"
 
 function at(dayOffset: number, hours: number, minutes = 0) {
@@ -82,23 +82,9 @@ export function createSeed(): AppData {
       ],
       screeningStopMessage:
         "לפי התשובות, טיפול מיקרופיגמנטציה לא מתאים כרגע. כדאי להתייעץ עם רופא לפני קביעת תור. אם זו טעות, כתבי את שם הטיפול ונתחיל מחדש.",
-      declarationIntro:
-        "שלום,\nלצורך התאמת הטיפול ושמירה על בטיחותך, אנא השיבי האם אחד מהסעיפים הבאים רלוונטי עבורך:",
-      declarationItems: [
-        { id: "d-preg", text: "הריון או הנקה", blocking: true, keywords: "הריון, הנקה, מניקה" },
-        { id: "d-sugar", text: "סוכרת", blocking: true, keywords: "סוכרת" },
-        { id: "d-auto", text: "מחלות אוטואימוניות", blocking: true, keywords: "אוטואימונ" },
-        { id: "d-blood", text: "נטילת תרופות לדילול דם", blocking: true, keywords: "דילול, מדלל, קרישה, אספירין" },
-        { id: "d-allergy", text: "אלרגיות לתרופות, חומרי הרדמה או פיגמנטים", blocking: true, keywords: "אלרגי, אלרגיה" },
-        { id: "d-keloid", text: "נטייה להצטלקות קלואידית", blocking: true, keywords: "קלואיד, הצטלקות" },
-        { id: "d-skin", text: "מחלות עור פעילות באזור הטיפול (פסוריאזיס, אקזמה, דרמטיטיס וכדומה)", blocking: true, keywords: "פסוריאזיס, אקזמה, דרמטיטיס" },
-        { id: "d-wound", text: "פצעים, גירויים, דלקות או זיהומים באזור הגבות", blocking: true, keywords: "פצע, גירוי, דלקת, זיהום" },
-        { id: "d-acc", text: "טיפול ברואקוטן במהלך 12 החודשים האחרונים", blocking: true, keywords: "רואקוטן, אקוטן" },
-        { id: "d-onco", text: "טיפולים אונקולוגיים (כימותרפיה/הקרנות)", blocking: true, keywords: "כימותרפיה, הקרנות, אונקולוג" },
-        { id: "d-epi", text: "אפילפסיה", blocking: true, keywords: "אפילפס" },
-        { id: "d-heart", text: "מחלות לב או מצבים רפואיים משמעותיים אחרים", blocking: true, keywords: "מחלת לב, מחלות לב, בעיות לב" },
-        { id: "d-inject", text: "בוטוקס, חומצה היאלורונית או טיפולים אסתטיים באזור הטיפול במהלך 4 השבועות האחרונים", blocking: true, keywords: "בוטוקס, היאלורונ" },
-      ],
+      declarationIntro: DEFAULT_DECLARATION_INTRO,
+      declarationClosing: DEFAULT_DECLARATION_CLOSING,
+      declarationItems: DEFAULT_DECLARATION_ITEMS.map((item) => ({ ...item })),
       healingStages:
         "שלבי ההחלמה ב-30 הימים הקרובים ✨\n\nיום 1: הגבות נראות מלאות, מדויקות ומרשימות במיוחד.\n\nימים 2–4: הפיגמנט מתחמצן והגבות נראות כהות ועבות יותר מהתוצאה הסופית – זה זמני לחלוטין.\n\nימים 4–10: העור מתחדש ומתקלף (עלול להיראות מעט לא אחיד). אין לגרד או לקלף כדי לא לפגוע בפיגמנט.\n\nימים 10–21: שכבת העור החדשה מכסה את הצבע והגבות נראות בהירות מאוד – הפיגמנט מתחת לעור ויעלה בהדרגה.\n\nימים 21–30: הצבע מתייצב בגוון הטבעי והרך שלו (כ-50%–70% מהעוצמה ביום הראשון).\n\nבעוד כחודש ניפגש לטיפול השני (הטאץ'-אפ) לחיזוק, דיוק וקיבוע התוצאה המושלמת.",
       aftercareMicro:

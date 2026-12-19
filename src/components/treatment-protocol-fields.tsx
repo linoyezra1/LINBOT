@@ -69,7 +69,7 @@ export function TreatmentProtocolFields({
 
       <section className="space-y-3">
         <h3 className="text-sm font-semibold">הצהרת בריאות</h3>
-        <p className="text-xs text-muted-foreground">הסעיפים שנשלחים לאישור לפני הטיפול. סעיף חוסם עוצר את הקביעה.</p>
+        <p className="text-xs text-muted-foreground">הנוסח והסעיפים של הטיפול הזה. אפשר לשנות אותם, וכל טיפול יכול לקבל הצהרה אחרת. סעיף חוסם עוצר את הקביעה.</p>
         <Field label="פתיח">
           <Textarea value={treatment.declarationIntro} onChange={(event) => onChange({ declarationIntro: event.target.value })} />
         </Field>
@@ -134,6 +134,9 @@ export function TreatmentProtocolFields({
         >
           סעיף חדש
         </Button>
+        <Field label="סיום ההודעה">
+          <Textarea value={treatment.declarationClosing} onChange={(event) => onChange({ declarationClosing: event.target.value })} />
+        </Field>
       </section>
     </div>
   )

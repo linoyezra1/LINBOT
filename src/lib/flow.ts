@@ -248,14 +248,11 @@ function declarationText(data: AppData, treatmentId: string) {
   const items = (treatment?.declarationItems || []).map((item) => `□ ${item.text}`).join("\n")
   return [
     (treatment?.declarationIntro || "").trim(),
-    "",
     items,
-    "",
-    "אנא צייני אם קיים מידע רפואי נוסף שעשוי להיות רלוונטי לטיפול.",
-    "",
-    "בהשבתי להודעה זו, אני מצהירה כי המידע שמסרתי נכון ומלא למיטב ידיעתי.",
-    "יש לאשר הודעה זאת.",
-  ].join("\n")
+    (treatment?.declarationClosing || "").trim(),
+  ]
+    .filter(Boolean)
+    .join("\n")
 }
 
 function keywordMentioned(text: string, key: string) {

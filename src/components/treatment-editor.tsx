@@ -17,7 +17,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { uid } from "@/lib/format"
 import { useApp } from "@/lib/store"
 import { defaultTreatmentColor, TREATMENT_SWATCHES } from "@/lib/treatment-color"
-import { defaultCancellationFeeText, protocolFieldsFromGlobal } from "@/lib/treatment-policy"
+import { DEFAULT_DECLARATION_CLOSING, defaultCancellationFeeText, protocolFieldsFromGlobal } from "@/lib/treatment-policy"
 import { cn } from "@/lib/utils"
 import type { ProtocolContent, ProtocolKind, Treatment } from "@/lib/types"
 
@@ -307,7 +307,18 @@ export function TreatmentEditor({ id }: { id?: string }) {
             חובה הצהרת בריאות לפני כל תור
             <Switch
               checked={draft.requiresHealthDeclaration}
-              onCheckedChange={(checked) => patch({ requiresHealthDeclaration: checked })}
+              onCheckedChange={(checked) =>
+                patch({
+                  requiresHealthDeclaration: checked,
+                  ...(checked && draft.declarationItems.length === 0
+                    ? {
+                        declarationIntro: draft.declarationIntro || data.protocols.declarationIntro,
+                        declarationClosing: draft.declarationClosing || data.protocols.declarationClosing || DEFAULT_DECLARATION_CLOSING,
+                        declarationItems: data.protocols.declarationItems.map((item) => ({ ...item })),
+                      }
+                    : {}),
+                })
+              }
             />
           </label>
           <TreatmentProtocolFields treatment={draft} onChange={patch} />

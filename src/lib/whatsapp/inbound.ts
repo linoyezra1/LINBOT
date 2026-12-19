@@ -12,7 +12,6 @@ import {
   cancelAppointment,
   clinicForDestination,
   composeStart,
-  declarationUrl,
   ensureClient,
   feeText,
   futureAppointments,
@@ -25,17 +24,15 @@ import {
   portfolioMediaUrl,
   saveInquiry,
   setConversation,
+  slotAvailable,
   slotPromptText,
   upcomingAppointment,
   withinHours,
 } from "@/lib/whatsapp/clinic"
 import { emptyTwiml, MAIN_MENU_CONTENT_SID, menuFallbackTwiml, portfolioTwiml, publicOrigin, sendContentAttempts, sendMediaMessage, sendTextMessage, twimlMessages } from "@/lib/whatsapp/content"
-import { blockingDeclarations, declarationMessage, parseProtocol } from "@/lib/whatsapp/intake"
+import { blockingDeclarations, declarationMessage, parseProtocol, withDefaultDeclaration } from "@/lib/whatsapp/intake"
 import { formatTimeIL, jerusalemParts } from "@/lib/whatsapp/time"
 import { customerLine, noteInbound, noteOutbound, twimlBodies, withTranscript } from "@/lib/whatsapp/transcript"
-
-const HEALTH_NOTE =
-  "שימי לב: לפני כל טיפול מיקרובליידינג אנו ממלאות הצהרת בריאות מחדש כדי לוודא ששום דבר לא השתנה מאז הפעם הקודמת. לחצי כאן למילוי מהיר לפני ההגעה:"
 
 const OPEN_STEPS = new Set(["choose_treatment", "choose_day", "choose_time", "fee_choice", "change_choice", "collect_name", "choose_appointment", "pick_reschedule", "portfolio_interest", "WAITING_FOR_QUESTION", "health_declaration", "screening", "await_photo", "await_manager"])
 
@@ -111,9 +108,9 @@ async function dispatchReply(input: {
   if (client.botStep === "choose_treatment") return chooseTreatment(client.id, client.name, text, clinic.tenantId, clinic.hoursJson)
   if (client.botStep === "collect_name") return receiveName(client.id, text, clinic.hoursJson)
   if (client.botStep === "health_declaration") return answerDeclaration(client, text, clinic.hoursJson, clinic.managerPhone)
-  if (client.botStep === "screening") return answerScreening(client, text, clinic.hoursJson, clinic.managerPhone)
+  if (client.botStep === "screening") return answerDeclaration(client, text, clinic.hoursJson, clinic.managerPhone)
   if (client.botStep === "await_photo") return receivePhoto(client, input.mediaUrl || "", clinic.managerPhone, clinic.managerName || manager)
-  if (client.botStep === "await_manager") return twimlMessages(["התמונה עדיין אצל המנהלת. ברגע שיהיה אישור נמשיך לקביעת השעה."])
+  if (client.botStep === "await_manager") return twimlMessages(["התמונה עדיין אצל המנהלת. ברגע שיהיה אישור נקבע את התור ביומן."])
   if (client.botStep === "portfolio_interest") return portfolioFollowUp(client.id, client.name, text, clinic.tenantId, clinic.hoursJson)
   if (client.botStep === "choose_appointment" || client.botStep === "pick_reschedule") {
     return chooseListedAppointment(client.id, client.botStep, text, choice)
@@ -161,7 +158,7 @@ async function chooseTreatment(clientId: string, name: string, text: string, ten
 async function selectTreatment(clientId: string, name: string, treatmentId: string, hoursJson: string) {
   await setConversation(clientId, needsName(name) ? "collect_name" : "choose_day", "", "", treatmentId)
   if (needsName(name)) return twimlMessages(["איך קוראים לך? כתבי שם מלא."])
-  return advanceIntake(clientId, treatmentId, hoursJson, "start")
+  return offerDays(clientId, treatmentId, hoursJson)
 }
 
 async function sendMyAppointments(clientId: string) {
@@ -248,7 +245,7 @@ async function receiveName(clientId: string, text: string, hoursJson: string) {
     data: { name },
     select: { selectedTreatmentId: true },
   })
-  return advanceIntake(clientId, client.selectedTreatmentId, hoursJson, "start")
+  return offerDays(clientId, client.selectedTreatmentId, hoursJson)
 }
 
 async function answerChangeChoice(clientId: string, appointmentId: string, text: string, hoursJson: string) {
@@ -278,11 +275,7 @@ async function confirmArrival(appointment: AppointmentRow) {
   const saved = placed.status === "CONFIRMED" ? placed : await markConfirmed(placed.id)
   await setConversation(saved.clientId, "idle", "", saved.id)
   const who = await calendarOwnerName(saved)
-  const messages = [`תודה! ההגעה שלך אושרה, מחכה לך ${who}`]
-  if (saved.treatment.requiresHealthDeclaration) {
-    messages.push(`${HEALTH_NOTE} ${declarationUrl(saved.clientId, saved.id)}`)
-  }
-  return twimlMessages(messages)
+  return twimlMessages([`תודה! ההגעה שלך אושרה, מחכה לך ${who}`])
 }
 
 async function startReschedule(appointment: AppointmentRow) {
@@ -315,46 +308,77 @@ async function acceptFeeAndRebook(appointment: AppointmentRow) {
   return dayPrompt(appointment.clinic.hoursJson, appointment.tenantId, appointment.treatmentId, appointment.id, "עדכנתי את הסטודיו. בואי נקבע מועד חדש בכפוף לדמי הביטול.")
 }
 
-async function advanceIntake(clientId: string, treatmentId: string, hoursJson: string, done: "start" | "declaration" | "screening" | "photo") {
+async function offerDays(clientId: string, treatmentId: string, hoursJson: string) {
   const { prisma } = await import("@/lib/prisma")
   const treatment = treatmentId ? await prisma.clinicTreatment.findUnique({ where: { id: treatmentId } }) : null
   if (!treatment) return twimlMessages(["לא מצאתי את הטיפול. כתבי תפריט."])
-  const protocol = parseProtocol(treatment.protocolJson)
+  await setConversation(clientId, "choose_day", "", "", treatmentId)
+  return dayPrompt(hoursJson, treatment.tenantId, treatmentId, "", "קודם נבחר מועד.")
+}
+
+async function continueAfterSlot(
+  clientId: string,
+  treatmentId: string,
+  stamp: string,
+  hoursJson: string,
+  tenantId: string,
+) {
+  const { prisma } = await import("@/lib/prisma")
+  const treatment = await prisma.clinicTreatment.findUnique({ where: { id: treatmentId } })
+  if (!treatment) return twimlMessages(["לא מצאתי את הטיפול. כתבי תפריט."])
+  const protocol = withDefaultDeclaration(parseProtocol(treatment.protocolJson), treatment.requiresHealthDeclaration)
   const prior = await prisma.clinicAppointment.count({ where: { clientId, treatmentId, status: "COMPLETED" } })
   const firstVisit = prior === 0
   const hasDeclaration = treatment.requiresHealthDeclaration || protocol.declarationItems.length > 0
-  const questions = protocol.screening
-  const askScreening = questions.length > 0 && (protocol.protocol !== "micropigmentation" || firstVisit)
   const askPhoto = protocol.protocol === "micropigmentation" && firstVisit
-  if (done === "start" && hasDeclaration) {
-    await setConversation(clientId, "health_declaration", "", "", treatmentId)
-    const link = `${publicOrigin()}/declare/${clientId}?treatment=${encodeURIComponent(treatmentId)}`
-    if (!protocol.declarationItems.length) {
-      console.warn("[whatsapp:intake] declaration items missing", { treatmentId, requiresHealthDeclaration: treatment.requiresHealthDeclaration })
-    }
-    return twimlMessages([`${declarationMessage(treatment.name, protocol)}\n\nקישור להצהרה המלאה:\n${link}`])
+  if (hasDeclaration) {
+    await setConversation(clientId, "health_declaration", stamp, "", treatmentId)
+    return twimlMessages([declarationMessage(treatment.name, protocol)])
   }
-  if ((done === "start" || done === "declaration") && askScreening) {
-    await setConversation(clientId, "screening", "0", "", treatmentId)
-    return twimlMessages([`לפני קביעת התור יש פרוטוקול איסורים.\n${questions[0].question}\nכתבי כן או לא.`])
-  }
-  if ((done === "start" || done === "declaration" || done === "screening") && askPhoto) {
-    await setConversation(clientId, "await_photo", "", "", treatmentId)
+  if (askPhoto) {
+    await setConversation(clientId, "await_photo", stamp, "", treatmentId)
     return twimlMessages(["לפני קביעת התור שלחי תמונה ברורה של הגבות, בלי איפור. התמונה נשלחת למנהלת לאישור."])
   }
-  await setConversation(clientId, "choose_day", "", "", treatmentId)
-  return dayPrompt(hoursJson, treatment.tenantId, treatmentId, "", "עכשיו אפשר לקבוע את הטיפול.")
+  return commitHeldBooking(clientId, treatmentId, stamp, hoursJson, tenantId)
+}
+
+async function commitHeldBooking(clientId: string, treatmentId: string, stamp: string, hoursJson: string, tenantId: string) {
+  const start = heldStart(stamp)
+  if (!start) {
+    await setConversation(clientId, "choose_day", "", "", treatmentId)
+    return dayPrompt(hoursJson, tenantId, treatmentId, "", "בואי נבחר מועד מחדש.")
+  }
+  const booked = await bookNewAppointment({
+    tenantId,
+    clientId,
+    treatmentId,
+    start,
+    durationMin: (await treatmentDuration(treatmentId)) || 60,
+  })
+  if (!booked.ok) {
+    await setConversation(clientId, "choose_day", "", "", treatmentId)
+    if (booked.reason === "unassigned") return twimlMessages(["הטיפול הזה לא משויך לקוסמטיקאית ביומן. כתבי תפריט."])
+    return dayPrompt(hoursJson, tenantId, treatmentId, "", "השעה הזו כבר לא פנויה. בואי נבחר מועד אחר.")
+  }
+  if (booked.notified) return emptyTwiml()
+  return twimlMessages([bookedPlainText(booked.appointment)])
+}
+
+function heldStart(pendingDate: string) {
+  const match = pendingDate.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/)
+  if (!match) return null
+  return composeStart(Number(match[1]), Number(match[2]), Number(match[3]), Number(match[4]), Number(match[5]))
 }
 
 async function answerDeclaration(
-  client: { id: string; name: string; phone: string; tenantId: string; selectedTreatmentId: string },
+  client: { id: string; name: string; phone: string; tenantId: string; selectedTreatmentId: string; pendingDate: string },
   text: string,
   hoursJson: string,
   managerPhone: string,
 ) {
   const { prisma } = await import("@/lib/prisma")
   const treatment = await prisma.clinicTreatment.findUnique({ where: { id: client.selectedTreatmentId } })
-  const protocol = parseProtocol(treatment?.protocolJson)
+  const protocol = withDefaultDeclaration(parseProtocol(treatment?.protocolJson), treatment?.requiresHealthDeclaration === true)
   const blocking = blockingDeclarations(text, protocol.declarationItems)
   if (!blocking.length && !/מאשרת|מאשר|^כן$/.test(text)) {
     return twimlMessages(["כדי להמשיך צריך לאשר את הצהרת הבריאות. כתבי מאשרת. אם אחד מהסעיפים רלוונטי אלייך, צייני אותו."])
@@ -374,45 +398,18 @@ async function answerDeclaration(
     }
     return twimlMessages([`אי אפשר לקבוע את הטיפול כי צוין: ${listed}. בעלת הקליניקה קיבלה התראה.`])
   }
-  return advanceIntake(client.id, client.selectedTreatmentId, hoursJson, "declaration")
-}
-
-async function answerScreening(
-  client: { id: string; name: string; phone: string; tenantId: string; selectedTreatmentId: string; pendingDate: string },
-  text: string,
-  hoursJson: string,
-  managerPhone: string,
-) {
-  const answer = /^כן/.test(text) ? "yes" : /^לא/.test(text) ? "no" : ""
-  if (!answer) return twimlMessages(["אפשר לענות כן או לא, כדי שאוכל להמשיך בפרוטוקול האיסורים."])
-  const { prisma } = await import("@/lib/prisma")
-  const treatment = await prisma.clinicTreatment.findUnique({ where: { id: client.selectedTreatmentId } })
-  const protocol = parseProtocol(treatment?.protocolJson)
-  const index = Number(client.pendingDate) || 0
-  const question = protocol.screening[index]
-  if (!question) return advanceIntake(client.id, client.selectedTreatmentId, hoursJson, "screening")
-  if (answer === question.blockingAnswer) {
-    await setConversation(client.id, "idle", "", "", "")
-    const stop = protocol.screeningStopMessage || "לפי התשובות, הטיפול לא מתאים כרגע."
-    await addNotice({
-      tenantId: client.tenantId,
-      clientId: client.id,
-      appointmentId: "",
-      body: `התראה רפואית: ${client.name} נעצרה בפרוטוקול האיסורים בשאלה «${question.question}».`,
-    })
-    if (managerPhone) await sendTextMessage(managerPhone, `פרוטוקול איסורים: ${client.name} (${client.phone}) נעצרה בשאלה «${question.question}».`)
-    return twimlMessages([stop])
+  const prior = await prisma.clinicAppointment.count({
+    where: { clientId: client.id, treatmentId: client.selectedTreatmentId, status: "COMPLETED" },
+  })
+  if (protocol.protocol === "micropigmentation" && prior === 0) {
+    await setConversation(client.id, "await_photo", client.pendingDate, "", client.selectedTreatmentId)
+    return twimlMessages(["ההצהרה אושרה. עכשיו שלחי תמונה ברורה של הגבות, בלי איפור. התמונה נשלחת למנהלת לאישור."])
   }
-  const next = protocol.screening[index + 1]
-  if (next?.question) {
-    await setConversation(client.id, "screening", String(index + 1), "", client.selectedTreatmentId)
-    return twimlMessages([`${next.question}\nכתבי כן או לא.`])
-  }
-  return advanceIntake(client.id, client.selectedTreatmentId, hoursJson, "screening")
+  return commitHeldBooking(client.id, client.selectedTreatmentId, client.pendingDate, hoursJson, client.tenantId)
 }
 
 async function receivePhoto(
-  client: { id: string; name: string; phone: string; tenantId: string; selectedTreatmentId: string },
+  client: { id: string; name: string; phone: string; tenantId: string; selectedTreatmentId: string; pendingDate: string },
   mediaUrl: string,
   managerPhone: string,
   managerName: string,
@@ -426,7 +423,7 @@ async function receivePhoto(
     treatmentId: client.selectedTreatmentId,
     imageUrl: mediaUrl,
   })
-  await setConversation(client.id, "await_manager", "", "", client.selectedTreatmentId)
+  await setConversation(client.id, "await_manager", client.pendingDate, "", client.selectedTreatmentId)
   const photoUrl = `${publicOrigin()}/api/clinic/reviews/${review.id}/media`
   if (managerPhone) {
     const caption = `תמונת גבות לאישור מ-${client.name} (${client.phone}) לטיפול ${treatment?.name || ""}. לאישור היכנסי למערכת.`
@@ -439,7 +436,7 @@ async function receivePhoto(
   } else {
     console.warn("[whatsapp:photo] no manager phone", { clientId: client.id, reviewId: review.id })
   }
-  return twimlMessages([`התמונה התקבלה ונשלחה ל${managerName} לאישור. נמשיך לקביעת השעה ברגע שיהיה מענה.`])
+  return twimlMessages([`התמונה התקבלה ונשלחה ל${managerName} לאישור. התור ייקבע ביומן ברגע שיהיה מענה.`])
 }
 
 async function dayPrompt(hoursJson: string, tenantId: string, treatmentId: string, appointmentId = "", lead = "") {
@@ -517,6 +514,18 @@ async function chooseTime(
   const start = composeStart(year, month, day, time.hour, time.minute)
   if (start.getTime() <= Date.now()) return twimlMessages(["השעה הזו כבר עברה. כתבי שעה מאוחרת יותר, או תאריך עתידי."])
   if (!withinHours(hoursJson, start)) return twimlMessages(["בשעה הזו הקליניקה סגורה. כתבי שעה אחרת בתוך שעות הפעילות."])
+  if (!source) {
+    const durationMin = (await treatmentDuration(resolvedTreatment)) || 60
+    const free = resolvedTreatment
+      ? await slotAvailable({ tenantId, treatmentId: resolvedTreatment, start, durationMin })
+      : { ok: false as const, reason: "taken" as const }
+    if (!free.ok) {
+      if (free.reason === "unassigned") return twimlMessages(["הטיפול הזה לא משויך לקוסמטיקאית ביומן. כתבי תפריט."])
+      return twimlMessages(["בשעה הזו כבר יש תור אצל הקוסמטיקאית של הטיפול. כתבי שעה אחרת."])
+    }
+    const stamp = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}T${String(time.hour).padStart(2, "0")}:${String(time.minute).padStart(2, "0")}`
+    return continueAfterSlot(clientId, resolvedTreatment, stamp, hoursJson, tenantId)
+  }
   if (source) {
     const moved = await bookReplacement({ source, start })
     if (!moved.ok) {
@@ -529,21 +538,7 @@ async function chooseTime(
       `מצוין! הזזנו את התור שהיה ל-${moved.previous.treatment.name} ב-${oldWhen.date} בשעה ${oldWhen.time} לתאריך ${nextWhen.date} בשעה ${nextWhen.time}.`,
     ])
   }
-  const booked = resolvedTreatment
-    ? await bookNewAppointment({
-        tenantId,
-        clientId,
-        treatmentId: resolvedTreatment,
-        start,
-        durationMin: (await treatmentDuration(resolvedTreatment)) || 60,
-      })
-    : { ok: false as const, reason: "taken" as const }
-  if (!booked.ok) {
-    if (booked.reason === "unassigned") return twimlMessages(["הטיפול הזה לא משויך לקוסמטיקאית ביומן. כתבי תפריט."])
-    return twimlMessages(["בשעה הזו כבר יש תור אצל הקוסמטיקאית של הטיפול. כתבי שעה אחרת."])
-  }
-  if (booked.notified) return emptyTwiml()
-  return twimlMessages([bookedPlainText(booked.appointment)])
+  return twimlMessages(["לא מצאתי את התור לשינוי. כתבי תפריט."])
 }
 
 function resolveChoice(

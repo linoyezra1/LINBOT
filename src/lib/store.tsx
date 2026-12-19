@@ -33,7 +33,7 @@ import type {
 import { uid } from "@/lib/format"
 import { STUDIO_LEGAL_NAME } from "@/lib/studio"
 import { treatmentColor } from "@/lib/treatment-color"
-import { cancellationFeeTextOf, protocolFieldsFromGlobal } from "@/lib/treatment-policy"
+import { DEFAULT_DECLARATION_CLOSING, DEFAULT_DECLARATION_INTRO, PREVIOUS_DECLARATION_INTRO, cancellationFeeTextOf, protocolFieldsFromGlobal } from "@/lib/treatment-policy"
 import { publishAppointment, publishCatalog, publishPortfolio } from "@/lib/whatsapp/publish-client"
 
 const KEY = "linbot-clinic-v1"
@@ -91,8 +91,17 @@ function withTreatmentPolicy(data: AppData): AppData {
     returningWithinMonths?: number
     newClientAfterMonths?: number
   }
+  const protocols = {
+    ...data.protocols,
+    declarationIntro:
+      !data.protocols.declarationIntro?.trim() || data.protocols.declarationIntro.trim() === PREVIOUS_DECLARATION_INTRO
+        ? DEFAULT_DECLARATION_INTRO
+        : data.protocols.declarationIntro,
+    declarationClosing: data.protocols.declarationClosing?.trim() || DEFAULT_DECLARATION_CLOSING,
+  }
   return {
     ...data,
+    protocols,
     treatments: data.treatments.map((item) => ({
       ...item,
       depositAmount: numberOr(item.depositAmount, legacy.depositAmount, 150),
@@ -116,7 +125,7 @@ function withTreatmentPolicy(data: AppData): AppData {
           ? item.sendAftercare
           : item.protocol !== "micropigmentation" || data.settings.sendAftercareMicro !== false,
       color: treatmentColor(item.color, item.id),
-      ...protocolFieldsFromGlobal(item.protocol, data.protocols, item),
+      ...protocolFieldsFromGlobal(item.protocol, protocols, item),
     })),
   }
 }
@@ -256,7 +265,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [portfolioKey])
 
   const catalogKey = data
-    ? `${data.settings.tenantId}|${data.settings.businessName}|${data.treatments.map((item) => `${item.id}:${item.name}:${item.price}:${item.durationMin}:${item.active}:${item.protocol}:${item.requiresHealthDeclaration}:${item.declarationIntro}:${item.declarationItems.map((row) => row.text).join("/")}:${item.screening.map((row) => row.question).join("/")}`).join(",")}|${data.staff.map((person) => `${person.id}:${person.memberId}:${person.treatmentIds.join("+")}`).join(",")}|${data.members.map((member) => `${member.id}:${member.name}`).join(",")}`
+    ? `${data.settings.tenantId}|${data.settings.businessName}|${data.treatments.map((item) => `${item.id}:${item.name}:${item.price}:${item.durationMin}:${item.active}:${item.protocol}:${item.requiresHealthDeclaration}:${item.declarationIntro}:${item.declarationClosing}:${item.declarationItems.map((row) => row.text).join("/")}:${item.screening.map((row) => row.question).join("/")}`).join(",")}|${data.staff.map((person) => `${person.id}:${person.memberId}:${person.treatmentIds.join("+")}`).join(",")}|${data.members.map((member) => `${member.id}:${member.name}`).join(",")}`
     : ""
 
   useEffect(() => {

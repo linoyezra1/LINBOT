@@ -26,6 +26,7 @@ export type Treatment = {
   screening: ScreeningQuestion[]
   screeningStopMessage: string
   declarationIntro: string
+  declarationClosing: string
   declarationItems: DeclarationItem[]
   healingMessage: string
   aftercareMessage: string
@@ -255,6 +256,7 @@ export type ProtocolContent = {
   screening: ScreeningQuestion[]
   screeningStopMessage: string
   declarationIntro: string
+  declarationClosing: string
   declarationItems: { id: string; text: string; blocking: boolean; keywords: string }[]
   healingStages: string
   aftercareMicro: string

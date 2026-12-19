@@ -31,6 +31,7 @@ export type AppointmentSync = {
     screening?: { question: string; blockingAnswer: "yes" | "no" }[]
     screeningStopMessage?: string
     declarationIntro?: string
+    declarationClosing?: string
     declarationItems?: { text: string; blocking: boolean; keywords: string }[]
   }
   appointment: { id: string; start: string; durationMin: number; status: string; source?: string; staffId?: string; staffName?: string }
@@ -539,6 +540,33 @@ export async function decideBrowReview(id: string, approved: boolean) {
     return { ok: true as const }
   }
   const clinic = await prisma.clinicProfile.findUnique({ where: { tenantId: review.tenantId } })
+  const held = heldStart(review.client.pendingDate)
+  if (held && review.client.selectedTreatmentId) {
+    const treatment = await prisma.clinicTreatment.findUnique({ where: { id: review.client.selectedTreatmentId } })
+    const booked = await bookNewAppointment({
+      tenantId: review.tenantId,
+      clientId: review.clientId,
+      treatmentId: review.client.selectedTreatmentId,
+      start: held,
+      durationMin: treatment?.durationMin || 60,
+    })
+    if (booked.ok) {
+      const text = booked.notified ? "מצוין, בדקנו והגבה מתאימה. התור נקבע." : bookedPlainText(booked.appointment)
+      const sent = await sendTextMessage(review.client.phone, text)
+      if (!sent) console.error("[whatsapp:review] approve text failed", { id, clientId: review.clientId })
+      return { ok: true as const }
+    }
+    await setConversation(review.clientId, "choose_day", "", "", review.treatmentId)
+    const prompt = await slotPromptText({
+      tenantId: review.tenantId,
+      treatmentId: review.treatmentId,
+      hoursJson: clinic?.hoursJson || "[]",
+      lead: "הגבה מתאימה, אבל השעה שבחרת כבר לא פנויה. בואי נבחר מועד אחר.",
+    })
+    const sent = await sendTextMessage(review.client.phone, prompt)
+    if (!sent) console.error("[whatsapp:review] approve text failed", { id, clientId: review.clientId })
+    return { ok: true as const }
+  }
   await setConversation(review.clientId, "choose_day", "", "", review.treatmentId)
   const prompt = await slotPromptText({
     tenantId: review.tenantId,
@@ -551,12 +579,23 @@ export async function decideBrowReview(id: string, approved: boolean) {
   return { ok: true as const }
 }
 
+function heldStart(pendingDate: string) {
+  const match = pendingDate.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/)
+  if (!match) return null
+  return composeStart(Number(match[1]), Number(match[2]), Number(match[3]), Number(match[4]), Number(match[5]))
+}
+
 export async function addNotice(input: { tenantId: string; clientId: string; appointmentId: string; body: string }) {
   return prisma.clinicNotice.create({ data: input })
 }
 
-export function declarationUrl(clientId: string, appointmentId: string) {
-  return `${publicOrigin()}/declare/${encodeURIComponent(clientId)}?appointment=${encodeURIComponent(appointmentId)}`
+export async function slotAvailable(input: {
+  tenantId: string
+  treatmentId: string
+  start: Date
+  durationMin: number
+}) {
+  return placeOnCalendar(input)
 }
 
 async function placeOnCalendar(input: {

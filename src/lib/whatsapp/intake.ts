@@ -1,3 +1,9 @@
+import {
+  DEFAULT_DECLARATION_CLOSING,
+  DEFAULT_DECLARATION_INTRO,
+  DEFAULT_DECLARATION_ITEMS,
+} from "@/lib/treatment-policy"
+
 export type ScreeningQuestion = { id?: string; question: string; blockingAnswer: "yes" | "no" }
 export type DeclarationItem = { id?: string; text: string; blocking: boolean; keywords: string }
 
@@ -6,6 +12,7 @@ export type TreatmentProtocol = {
   screening: ScreeningQuestion[]
   screeningStopMessage: string
   declarationIntro: string
+  declarationClosing: string
   declarationItems: DeclarationItem[]
 }
 
@@ -17,20 +24,28 @@ export function parseProtocol(raw: string | null | undefined): TreatmentProtocol
       screening: Array.isArray(json.screening) ? json.screening.filter((item) => item?.question?.trim()) : [],
       screeningStopMessage: String(json.screeningStopMessage || ""),
       declarationIntro: String(json.declarationIntro || ""),
+      declarationClosing: String(json.declarationClosing || ""),
       declarationItems: Array.isArray(json.declarationItems) ? json.declarationItems.filter((item) => item?.text?.trim()) : [],
     }
   } catch {
-    return { protocol: "regular", screening: [], screeningStopMessage: "", declarationIntro: "", declarationItems: [] }
+    return { protocol: "regular", screening: [], screeningStopMessage: "", declarationIntro: "", declarationClosing: "", declarationItems: [] }
+  }
+}
+
+export function withDefaultDeclaration(protocol: TreatmentProtocol, required: boolean): TreatmentProtocol {
+  if (!required && !protocol.declarationItems.length && !protocol.declarationIntro.trim()) return protocol
+  return {
+    ...protocol,
+    declarationIntro: protocol.declarationIntro.trim() || DEFAULT_DECLARATION_INTRO,
+    declarationClosing: protocol.declarationClosing.trim() || DEFAULT_DECLARATION_CLOSING,
+    declarationItems: protocol.declarationItems.length ? protocol.declarationItems : DEFAULT_DECLARATION_ITEMS.map((item) => ({ ...item })),
   }
 }
 
 export function declarationMessage(name: string, protocol: TreatmentProtocol) {
-  const items = protocol.declarationItems.map((item) => `□ ${item.text}`).join("\n")
-  return [
-    protocol.declarationIntro.trim() || `לפני קביעת ${name} יש לאשר את הצהרת הבריאות.`,
-    items,
-    "אם אחד מהסעיפים רלוונטי אלייך, צייני אותו. אם לא, כתבי מאשרת.",
-  ]
+  const filled = withDefaultDeclaration(protocol, true)
+  const items = filled.declarationItems.map((item) => `□ ${item.text}`).join("\n")
+  return [filled.declarationIntro.trim(), items, filled.declarationClosing.trim() || DEFAULT_DECLARATION_CLOSING]
     .filter(Boolean)
     .join("\n")
 }
@@ -60,14 +75,16 @@ export function protocolJsonOf(input: {
   screening?: ScreeningQuestion[]
   screeningStopMessage?: string
   declarationIntro?: string
+  declarationClosing?: string
   declarationItems?: DeclarationItem[]
 }) {
-  if (!input.protocol && !input.screening && !input.declarationItems && !input.declarationIntro) return ""
+  if (!input.protocol && !input.screening && !input.declarationItems && !input.declarationIntro && !input.declarationClosing) return ""
   return JSON.stringify({
     protocol: input.protocol === "micropigmentation" ? "micropigmentation" : "regular",
     screening: input.screening || [],
     screeningStopMessage: input.screeningStopMessage || "",
     declarationIntro: input.declarationIntro || "",
+    declarationClosing: input.declarationClosing || "",
     declarationItems: input.declarationItems || [],
   })
 }

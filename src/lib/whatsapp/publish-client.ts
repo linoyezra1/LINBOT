@@ -62,6 +62,7 @@ export async function publishCatalog(data: AppData) {
         screening: treatment.screening,
         screeningStopMessage: treatment.screeningStopMessage,
         declarationIntro: treatment.declarationIntro,
+        declarationClosing: treatment.declarationClosing,
         declarationItems: treatment.declarationItems,
       })),
       calendars: data.staff.map((person) => ({
