@@ -10,12 +10,12 @@ import {
   bookReplacement,
   canChangeFree,
   cancelAppointment,
-  calendarsForPhone,
   cosmeticianNameForHeldSlot,
   clinicForDestination,
   composeStart,
   decideBrowReview,
   pendingReviewForPhone,
+  staffForPhone,
   phonesForTreatment,
   ensureClient,
   feeText,
@@ -423,20 +423,29 @@ async function answerDeclaration(
 }
 
 async function staffReviewReply(tenantId: string, from: string, text: string) {
-  const calendars = await calendarsForPhone(tenantId, from)
-  if (!calendars.length) return ""
-  const approved = /^(מאשרת|מאשר|כן)$/.test(text)
-  const rejected = /^(לא מאשרת|לא מאשר|לא מתאימה|דוחה)$/.test(text)
-  if (!approved && !rejected) return ""
+  const staff = await staffForPhone(tenantId, from)
+  if (!staff) return ""
+  const decision = staffDecision(text)
+  console.log("[whatsapp:staff]", { from, text, decision, name: staff.name, calendars: staff.calendars.map((calendar) => calendar.id) })
+  if (!decision) {
+    return twimlMessages(["זוהית כקוסמטיקאית. לאישור תמונת גבות כתבי מאשרת. אם הגבה לא מתאימה כתבי לא מאשרת."])
+  }
   const review = await pendingReviewForPhone(tenantId, from)
-  if (!review) return ""
-  const decided = await decideBrowReview(review.id, approved)
+  if (!review) return twimlMessages(["אין כרגע תמונת גבות שממתינה לאישור."])
+  const decided = await decideBrowReview(review.id, decision === "approve")
   if (!decided.ok) return twimlMessages(["התמונה הזו כבר טופלה."])
   return twimlMessages([
-    approved
+    decision === "approve"
       ? `אושר. עדכנתי את ${review.client.name} שהגבה מתאימה.`
       : `נרשם. עדכנתי את ${review.client.name} שהגבה לא מתאימה כרגע.`,
   ])
+}
+
+function staffDecision(text: string) {
+  const value = text.trim().replace(/[!?.,]+$/g, "").replace(/\s+/g, " ")
+  if (/לא\s*מאשר|לא מתאימה|^דוחה$|^לא$/.test(value)) return "reject" as const
+  if (/^(מאשרת|מאשר|כן|מאושר)$/.test(value) || /מאשרת|מאשר|מאושר/.test(value)) return "approve" as const
+  return ""
 }
 
 async function receivePhoto(

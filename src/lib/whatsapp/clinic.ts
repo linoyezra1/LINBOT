@@ -481,17 +481,46 @@ export async function cosmeticianNameForHeldSlot(input: {
 }
 
 export async function calendarsForPhone(tenantId: string, phone: string) {
+  const staff = await staffForPhone(tenantId, phone)
+  return staff?.calendars || []
+}
+
+export async function staffForPhone(tenantId: string, phone: string) {
   const key = phoneKey(phone)
-  if (!key) return []
-  const calendars = await prisma.clinicCalendar.findMany({ where: { tenantId } })
-  return calendars.filter((calendar) => phoneKey(calendar.phone) === key)
+  if (!key) return null
+  const clinic = await prisma.clinicProfile.findUnique({ where: { tenantId } })
+  const tenantCalendars = await prisma.clinicCalendar.findMany({ where: { tenantId } })
+  let calendars = tenantCalendars.filter((calendar) => phoneKey(calendar.phone) === key)
+  let staffTenantId = tenantId
+  if (!calendars.length) {
+    const others = await prisma.clinicCalendar.findMany({ where: { tenantId: { not: tenantId } } })
+    calendars = others.filter((calendar) => phoneKey(calendar.phone) === key)
+    if (calendars[0]) staffTenantId = calendars[0].tenantId
+  }
+  const managerMatch = Boolean(clinic && phoneKey(clinic.managerPhone) === key)
+  if (!calendars.length && !managerMatch) {
+    const clinics = await prisma.clinicProfile.findMany()
+    const otherClinic = clinics.find((item) => phoneKey(item.managerPhone) === key)
+    if (!otherClinic) return null
+    return { tenantId: otherClinic.tenantId, calendars: [], manager: true, name: otherClinic.managerName || otherClinic.name }
+  }
+  const name = calendars.find((calendar) => calendar.name.trim())?.name.trim() || clinic?.managerName || clinic?.name || ""
+  return { tenantId: staffTenantId, calendars, manager: managerMatch, name }
 }
 
 export async function pendingReviewForPhone(tenantId: string, phone: string) {
-  const calendars = await calendarsForPhone(tenantId, phone)
-  if (!calendars.length) return null
+  const staff = await staffForPhone(tenantId, phone)
+  if (!staff) return null
+  const reviewTenantId = staff.tenantId || tenantId
+  if (staff.manager && !staff.calendars.length) {
+    return prisma.clinicReview.findFirst({
+      where: { tenantId: reviewTenantId, status: "PENDING" },
+      orderBy: { createdAt: "desc" },
+      include: { client: true },
+    })
+  }
   const treatmentIds = new Set<string>()
-  for (const calendar of calendars) {
+  for (const calendar of staff.calendars) {
     try {
       const ids = JSON.parse(calendar.treatmentIds) as string[]
       if (Array.isArray(ids)) ids.forEach((id) => treatmentIds.add(id))
@@ -499,9 +528,12 @@ export async function pendingReviewForPhone(tenantId: string, phone: string) {
       /* calendar treatment list is stored as JSON */
     }
   }
-  if (!treatmentIds.size) return null
   return prisma.clinicReview.findFirst({
-    where: { tenantId, status: "PENDING", treatmentId: { in: [...treatmentIds] } },
+    where: {
+      tenantId: reviewTenantId,
+      status: "PENDING",
+      ...(treatmentIds.size ? { treatmentId: { in: [...treatmentIds] } } : {}),
+    },
     orderBy: { createdAt: "desc" },
     include: { client: true },
   })
