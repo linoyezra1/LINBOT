@@ -68,6 +68,7 @@ export async function publishCatalog(data: AppData) {
       calendars: data.staff.map((person) => ({
         id: person.id,
         name: data.members.find((member) => member.id === person.memberId)?.name || person.name,
+        phone: data.members.find((member) => member.id === person.memberId)?.phone || "",
         treatmentIds: person.treatmentIds,
       })),
     }),

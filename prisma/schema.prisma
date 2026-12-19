@@ -139,6 +139,7 @@ model ClinicCalendar {
   tenantId     String
   clinic       ClinicProfile @relation(fields: [tenantId], references: [tenantId], onDelete: Cascade)
   name         String
+  phone        String        @default("")
   treatmentIds String        @default("[]")
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt

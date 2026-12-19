@@ -16,7 +16,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const body = (await request.json().catch(() => null)) as (AppointmentSync & {
     treatments?: AppointmentSync["treatment"][]
-    calendars?: { id: string; name: string; treatmentIds: string[] }[]
+    calendars?: { id: string; name: string; phone?: string; treatmentIds: string[] }[]
   }) | null
   if (body?.treatments?.length && !body.appointment?.id) {
     try {

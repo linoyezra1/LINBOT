@@ -419,8 +419,92 @@ function displayPhone(value: string) {
   return value.replace(/^whatsapp:/i, "") || digits
 }
 
-function managerPhoneOf(appointment: AppointmentRow) {
+async function calendarPhoneOf(appointment: AppointmentRow) {
+  if (appointment.staffId) {
+    const calendar = await prisma.clinicCalendar.findFirst({
+      where: { id: appointment.staffId, tenantId: appointment.tenantId },
+    })
+    if (calendar?.phone.trim()) return calendar.phone.trim()
+  }
   return appointment.clinic.managerPhone || ""
+}
+
+export async function phonesForTreatment(tenantId: string, treatmentId: string) {
+  const calendars = await prisma.clinicCalendar.findMany({ where: { tenantId } })
+  const phones = calendars
+    .filter((calendar) => {
+      try {
+        const ids = JSON.parse(calendar.treatmentIds) as string[]
+        return Array.isArray(ids) && ids.includes(treatmentId) && calendar.phone.trim()
+      } catch {
+        return false
+      }
+    })
+    .map((calendar) => calendar.phone.trim())
+  const unique = [...new Set(phones)]
+  if (unique.length) return unique
+  const clinic = await prisma.clinicProfile.findUnique({ where: { tenantId } })
+  return clinic?.managerPhone.trim() ? [clinic.managerPhone.trim()] : []
+}
+
+export async function cosmeticianNameForHeldSlot(input: {
+  tenantId: string
+  treatmentId: string
+  pendingDate: string
+}) {
+  const start = heldStart(input.pendingDate)
+  const treatment = await prisma.clinicTreatment.findUnique({ where: { id: input.treatmentId } })
+  if (start) {
+    const placed = await placeOnCalendar({
+      tenantId: input.tenantId,
+      treatmentId: input.treatmentId,
+      start,
+      durationMin: treatment?.durationMin || 60,
+    })
+    if (placed.ok && placed.staffName.trim()) return placed.staffName.trim()
+  }
+  const calendars = await prisma.clinicCalendar.findMany({ where: { tenantId: input.tenantId }, orderBy: { name: "asc" } })
+  const names = calendars
+    .filter((calendar) => {
+      try {
+        const ids = JSON.parse(calendar.treatmentIds) as string[]
+        return Array.isArray(ids) && ids.includes(input.treatmentId) && Boolean(calendar.name.trim())
+      } catch {
+        return false
+      }
+    })
+    .map((calendar) => calendar.name.trim())
+  const unique = [...new Set(names)]
+  if (unique.length === 1) return unique[0]
+  const clinic = await prisma.clinicProfile.findUnique({ where: { tenantId: input.tenantId } })
+  return (clinic?.managerName || clinic?.name || "הקוסמטיקאית").trim()
+}
+
+export async function calendarsForPhone(tenantId: string, phone: string) {
+  const key = phoneKey(phone)
+  if (!key) return []
+  const calendars = await prisma.clinicCalendar.findMany({ where: { tenantId } })
+  return calendars.filter((calendar) => phoneKey(calendar.phone) === key)
+}
+
+export async function pendingReviewForPhone(tenantId: string, phone: string) {
+  const calendars = await calendarsForPhone(tenantId, phone)
+  if (!calendars.length) return null
+  const treatmentIds = new Set<string>()
+  for (const calendar of calendars) {
+    try {
+      const ids = JSON.parse(calendar.treatmentIds) as string[]
+      if (Array.isArray(ids)) ids.forEach((id) => treatmentIds.add(id))
+    } catch {
+      /* calendar treatment list is stored as JSON */
+    }
+  }
+  if (!treatmentIds.size) return null
+  return prisma.clinicReview.findFirst({
+    where: { tenantId, status: "PENDING", treatmentId: { in: [...treatmentIds] } },
+    orderBy: { createdAt: "desc" },
+    include: { client: true },
+  })
 }
 
 function managerNoticeText(appointment: AppointmentRow, lead: string, suffix = "") {
@@ -443,9 +527,9 @@ function managerVariables(appointment: AppointmentRow) {
 }
 
 async function notifyManager(appointment: AppointmentRow, kind: "manager_booked" | "manager_reminder_2h", text: string) {
-  const phone = managerPhoneOf(appointment)
+  const phone = await calendarPhoneOf(appointment)
   if (!phone) {
-    console.warn("[whatsapp:manager] skipped, no manager phone", { kind, appointmentId: appointment.id })
+    console.warn("[whatsapp:manager] skipped, no calendar phone", { kind, appointmentId: appointment.id, staffId: appointment.staffId })
     return
   }
   const claimed = await claimReminder(appointment.id, kind)
@@ -963,7 +1047,7 @@ export async function saveTreatmentCatalog(input: {
   studioName: string
   hours?: ClinicHours[]
   treatments: AppointmentSync["treatment"][]
-  calendars?: { id: string; name: string; treatmentIds: string[] }[]
+  calendars?: { id: string; name: string; phone?: string; treatmentIds: string[] }[]
 }) {
   const tenantId = input.tenantId || "clinic-lin"
   await prisma.clinicProfile.upsert({
@@ -1022,10 +1106,12 @@ export async function saveTreatmentCatalog(input: {
           id: calendar.id,
           tenantId,
           name: calendar.name || calendar.id,
+          phone: calendar.phone || "",
           treatmentIds: JSON.stringify(calendar.treatmentIds || []),
         },
         update: {
           name: calendar.name || calendar.id,
+          phone: calendar.phone || "",
           treatmentIds: JSON.stringify(calendar.treatmentIds || []),
         },
       })

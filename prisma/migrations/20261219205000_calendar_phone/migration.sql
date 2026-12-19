@@ -1,0 +1,1 @@
+ALTER TABLE "ClinicCalendar" ADD COLUMN "phone" TEXT NOT NULL DEFAULT '';

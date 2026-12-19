@@ -73,7 +73,7 @@ export function SettingsView() {
           <Field label="טלפון באתר">
             <Input value={settings.publicPhone} onChange={(event) => patch({ publicPhone: event.target.value })} dir="ltr" className="text-left" placeholder="05xxxxxxxx" />
           </Field>
-          <Field label="טלפון בעלת הקליניקה" hint="למספר הזה נשלחות בוואטסאפ הודעה על תור חדש ותזכורת שעתיים לפני.">
+          <Field label="טלפון בעלת הקליניקה" hint="גיבוי להתראות, אם לקוסמטיקאית של היומן עדיין אין טלפון.">
             <Input value={settings.managerPhone} onChange={(event) => patch({ managerPhone: event.target.value })} dir="ltr" className="text-left" placeholder="05xxxxxxxx" />
           </Field>
           <Field label="כתובת האתר" hint="האתר ייפתח בנתיב /p/הכתובת אחרי שמירה.">
@@ -197,7 +197,7 @@ export function SettingsView() {
         <CollapsibleSection title="קוסמטיקאיות">
           <div className="space-y-3">
           <p className="text-xs text-muted-foreground">
-            לכל קוסמטיקאית אפשר לפתוח יותר מיומן אחד, כדי לטפל במקביל. ביומן מופיע רק השם שלה.
+            לכל קוסמטיקאית אפשר לפתוח יותר מיומן אחד, כדי לטפל במקביל. ההתראות על התורים ביומן שלה נשלחות לטלפון שלה.
           </p>
           {data.members
             .filter((member) => member.role === "cosmetician")
@@ -266,15 +266,17 @@ export function SettingsView() {
 
 function MemberName({ member, onSave }: { member: Member; onSave: (member: Member) => void }) {
   const [name, setName] = useState(member.name)
+  const [phone, setPhone] = useState(member.phone || "")
   return (
-    <div className="flex items-end gap-2">
-      <div className="min-w-0 flex-1">
-        <Field label="קוסמטיקאית">
-          <Input value={name} onChange={(event) => setName(event.target.value)} />
-        </Field>
-      </div>
-      <Button type="button" size="sm" onClick={() => onSave({ ...member, name })}>
-        שמירת שם
+    <div className="grid gap-2 md:grid-cols-[1fr_10rem_auto]">
+      <Field label="קוסמטיקאית">
+        <Input value={name} onChange={(event) => setName(event.target.value)} />
+      </Field>
+      <Field label="טלפון להתראות">
+        <Input value={phone} onChange={(event) => setPhone(event.target.value)} dir="ltr" className="text-left" placeholder="05xxxxxxxx" />
+      </Field>
+      <Button type="button" size="sm" className="self-end" onClick={() => onSave({ ...member, name, phone })}>
+        שמירה
       </Button>
     </div>
   )

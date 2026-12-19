@@ -37,6 +37,7 @@ export type Member = {
   id: string
   name: string
   role: "admin" | "cosmetician"
+  phone?: string
 }
 
 export type Staff = {

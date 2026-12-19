@@ -265,7 +265,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [portfolioKey])
 
   const catalogKey = data
-    ? `${data.settings.tenantId}|${data.settings.businessName}|${data.treatments.map((item) => `${item.id}:${item.name}:${item.price}:${item.durationMin}:${item.active}:${item.protocol}:${item.requiresHealthDeclaration}:${item.declarationIntro}:${item.declarationClosing}:${item.declarationItems.map((row) => row.text).join("/")}:${item.screening.map((row) => row.question).join("/")}`).join(",")}|${data.staff.map((person) => `${person.id}:${person.memberId}:${person.treatmentIds.join("+")}`).join(",")}|${data.members.map((member) => `${member.id}:${member.name}`).join(",")}`
+    ? `${data.settings.tenantId}|${data.settings.businessName}|${data.treatments.map((item) => `${item.id}:${item.name}:${item.price}:${item.durationMin}:${item.active}:${item.protocol}:${item.requiresHealthDeclaration}:${item.declarationIntro}:${item.declarationClosing}:${item.declarationItems.map((row) => row.text).join("/")}:${item.screening.map((row) => row.question).join("/")}`).join(",")}|${data.staff.map((person) => `${person.id}:${person.memberId}:${person.treatmentIds.join("+")}`).join(",")}|${data.members.map((member) => `${member.id}:${member.name}:${member.phone || ""}`).join(",")}`
     : ""
 
   useEffect(() => {
