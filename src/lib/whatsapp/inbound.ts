@@ -19,6 +19,7 @@ import {
   markConfirmed,
   markRescheduling,
   bookedPlainText,
+  calendarOwnerName,
   listOpenSlots,
   portfolioImages,
   portfolioMediaUrl,
@@ -276,8 +277,8 @@ async function confirmArrival(appointment: AppointmentRow) {
   const placed = await attachStaff(appointment)
   const saved = placed.status === "CONFIRMED" ? placed : await markConfirmed(placed.id)
   await setConversation(saved.clientId, "idle", "", saved.id)
-  const who = saved.staffName
-  const messages = [who ? `תודה! ההגעה שלך אושרה, מחכה לך ${who}` : `תודה! ההגעה שלך אושרה, מחכים לך ב-${saved.clinic.name}`]
+  const who = await calendarOwnerName(saved)
+  const messages = [`תודה! ההגעה שלך אושרה, מחכה לך ${who}`]
   if (saved.treatment.requiresHealthDeclaration) {
     messages.push(`${HEALTH_NOTE} ${declarationUrl(saved.clientId, saved.id)}`)
   }

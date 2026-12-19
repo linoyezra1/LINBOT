@@ -193,13 +193,14 @@ export async function saveSyncedAppointment(input: AppointmentSync) {
 export async function sendBookedTemplate(appointment: AppointmentRow) {
   const claimed = await claimReminder(appointment.id, "booked")
   if (!claimed) return false
+  const owner = await calendarOwnerName(appointment)
   const variables = {
     "1": templateText(appointment.client.name, "לקוחה"),
     "2": templateText(appointment.treatment.name, "טיפול"),
     "3": formatDateIL(appointment.start),
     "4": formatTimeIL(appointment.start),
     "5": String(appointment.treatment.cancellationWindowHours || 24),
-    "6": templateText(appointment.clinic.name, "אורטל ביטון"),
+    "6": templateText(owner, "אורטל ביטון"),
     "7": calendarToken(appointment.id),
   }
   const sent = await sendContentTemplate({
@@ -207,7 +208,7 @@ export async function sendBookedTemplate(appointment: AppointmentRow) {
     contentSid: BOOKED_CONTENT_SID,
     variables,
   })
-  const text = bookedPlainText(appointment)
+  const text = bookedPlainText(appointment, owner)
   if (!sent.ok) {
     console.error("[whatsapp:booked] template failed", {
       status: sent.status || 0,
@@ -240,17 +241,38 @@ function calendarToken(id: string) {
   return token || "appointment"
 }
 
-export function bookedPlainText(appointment: AppointmentRow) {
+export function bookedPlainText(appointment: AppointmentRow, owner = appointment.staffName) {
   const when = appointmentWhen(appointment.start)
   const day = HEBREW_DAYS[jerusalemWeekday(appointment.start)]
   const hours = appointment.treatment.cancellationWindowHours || 24
+  const waiting = templateText(owner || appointment.staffName || appointment.clinic.name, "אורטל ביטון")
   const address = appointment.clinic.address ? `\nכתובת: ${appointment.clinic.address}` : ""
   return [
     `קבעתי לך תור ל-${appointment.treatment.name} ביום ${day} בתאריך ${when.date} בשעה ${when.time}.`,
-    `${appointment.clinic.name}${address}`,
-    `שינוי או ביטול אפשר לעדכן כאן בהודעה עד ${hours} שעות לפני הטיפול.`,
+    `שימי לב: במידה ויש שינויים ניתן לעדכן כאן בהודעה עד ${hours} שעות לפני הטיפול.`,
+    `${waiting} מחכה לראותך!${address}`,
     `הוספה ליומן: ${publicOrigin()}/api/calendar/${appointment.id}`,
   ].join("\n")
+}
+
+export async function calendarOwnerName(appointment: AppointmentRow) {
+  const named = appointment.staffName.trim()
+  if (named) return named
+  if (appointment.staffId) {
+    const calendar = await prisma.clinicCalendar.findFirst({
+      where: { id: appointment.staffId, tenantId: appointment.tenantId },
+    })
+    if (calendar?.name.trim()) {
+      await prisma.clinicAppointment.update({
+        where: { id: appointment.id },
+        data: { staffName: calendar.name.trim() },
+      })
+      return calendar.name.trim()
+    }
+  }
+  const placed = await attachStaff(appointment)
+  if (placed.staffName.trim()) return placed.staffName.trim()
+  return templateText(appointment.clinic.managerName || appointment.clinic.name, "אורטל ביטון")
 }
 
 async function claimReminder(appointmentId: string, kind: string) {
@@ -691,6 +713,7 @@ export async function sweepReminders(now = new Date()) {
   for (const appointment of rows) {
     const hours = hoursUntil(appointment.start, now)
     if (isTomorrow(appointment.start, now) && hours > 2) {
+      const owner = await calendarOwnerName(appointment)
       await sendReminder(appointment, "reminder_24h", {
         to: appointment.client.phone,
         contentSid: REMINDER_24H_CONTENT_SID,
@@ -699,11 +722,12 @@ export async function sweepReminders(now = new Date()) {
           "2": formatDateIL(appointment.start),
           "3": formatTimeIL(appointment.start),
           "4": appointment.treatment.name,
-          "5": appointment.clinic.name,
+          "5": owner,
         },
       })
     }
     if (hours <= 2) {
+      const owner = await calendarOwnerName(appointment)
       const address = appointment.clinic.address || appointment.clinic.name
       await sendReminder(appointment, "reminder_2h", {
         to: appointment.client.phone,
@@ -712,7 +736,7 @@ export async function sweepReminders(now = new Date()) {
           "1": appointment.client.name,
           "2": formatTimeIL(appointment.start),
           "3": appointment.treatment.name,
-          "4": appointment.clinic.name,
+          "4": owner,
           "5": encodeURIComponent(address),
         },
       })
