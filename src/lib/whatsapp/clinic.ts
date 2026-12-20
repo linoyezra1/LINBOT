@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma"
 import { cancellationFeeTextOf } from "@/lib/treatment-policy"
 import { phoneKey } from "@/lib/whatsapp/phone"
 import { formatDateIL, formatTimeIL, hoursUntil, jerusalemParts, jerusalemWeekday, zonedDate } from "@/lib/whatsapp/time"
+import { bitTemplateSuffix } from "@/lib/bit-link"
 import { BOOKED_CONTENT_SID, REMINDER_24H_CONTENT_SID, REMINDER_2H_CONTENT_SID, publicOrigin, sendContentTemplate, sendTextMessage, templateUnavailable } from "@/lib/whatsapp/content"
 import { protocolJsonOf } from "@/lib/whatsapp/intake"
 import { saveOutbound } from "@/lib/whatsapp/transcript"
@@ -884,15 +885,17 @@ export async function sweepReminders(now = new Date()) {
     if (hours <= 2) {
       const owner = await calendarOwnerName(appointment)
       const address = appointment.clinic.address || appointment.clinic.name
+      const bitId = bitTemplateSuffix(appointment.clinic.bitUrl)
       await sendReminder(appointment, "reminder_2h", {
         to: appointment.client.phone,
-        contentSid: REMINDER_2H_CONTENT_SID,
+        contentSid: bitId ? REMINDER_2H_CONTENT_SID : "",
         variables: {
           "1": appointment.client.name,
           "2": formatTimeIL(appointment.start),
           "3": appointment.treatment.name,
           "4": owner,
           "5": encodeURIComponent(address),
+          "6": bitId,
         },
       })
       await notifyManager(appointment, "manager_reminder_2h", managerNoticeText(appointment, "תזכורת שעתיים לפני התור"))
