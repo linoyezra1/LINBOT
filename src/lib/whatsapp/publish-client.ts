@@ -9,6 +9,7 @@ export async function publishClinicProfile(settings: AppData["settings"]) {
       businessNumber: settings.businessNumber || "",
       name: settings.businessName || "",
       address: settings.address || "",
+      bitUrl: settings.bitUrl || "",
       phone: settings.publicPhone || "",
       managerPhone: settings.managerPhone || "",
       instagramUrl: settings.instagramUrl || "",

@@ -70,6 +70,9 @@ export function SettingsView() {
           <Field label="כתובת" hint="מופיעה באתר האישי ומשמשת לניווט ב-Waze.">
             <Input value={settings.address} onChange={(event) => patch({ address: event.target.value })} placeholder="הרב נריה 17, ראשון לציון" />
           </Field>
+          <Field label="קישור לתשלום בביט" hint="קישור קבוע. לחיצה על תשלום בביט בתזכורת השעתיים פותחת את הקישור הזה.">
+            <Input value={settings.bitUrl} onChange={(event) => patch({ bitUrl: event.target.value })} dir="ltr" className="text-left" placeholder="https://" />
+          </Field>
           <Field label="טלפון באתר">
             <Input value={settings.publicPhone} onChange={(event) => patch({ publicPhone: event.target.value })} dir="ltr" className="text-left" placeholder="05xxxxxxxx" />
           </Field>

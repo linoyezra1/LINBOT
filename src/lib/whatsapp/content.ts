@@ -38,6 +38,9 @@ export const REMINDER_24H_CONTENT_SID = contentSid(
   "HX0f62da9328dba17f45af964aa074f096",
 )
 
+// 2h reminder stays on the default text until TWILIO_CONTENT_REMINDER_2H is an approved SID.
+export const REMINDER_2H_CONTENT_SID = (process.env.TWILIO_CONTENT_REMINDER_2H || "").trim()
+
 // LINBOT Messaging Service SID
 export const MESSAGING_SERVICE_SID =
   process.env.TWILIO_MESSAGING_SERVICE_SID || "MGebe24d2128702658c2e261eac46431c6"

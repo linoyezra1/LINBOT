@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma"
 import { cancellationFeeTextOf } from "@/lib/treatment-policy"
 import { phoneKey } from "@/lib/whatsapp/phone"
 import { formatDateIL, formatTimeIL, hoursUntil, jerusalemParts, jerusalemWeekday, zonedDate } from "@/lib/whatsapp/time"
-import { BOOKED_CONTENT_SID, REMINDER_24H_CONTENT_SID, publicOrigin, sendContentTemplate, sendTextMessage, templateUnavailable } from "@/lib/whatsapp/content"
+import { BOOKED_CONTENT_SID, REMINDER_24H_CONTENT_SID, REMINDER_2H_CONTENT_SID, publicOrigin, sendContentTemplate, sendTextMessage, templateUnavailable } from "@/lib/whatsapp/content"
 import { protocolJsonOf } from "@/lib/whatsapp/intake"
 import { saveOutbound } from "@/lib/whatsapp/transcript"
 
@@ -886,7 +886,7 @@ export async function sweepReminders(now = new Date()) {
       const address = appointment.clinic.address || appointment.clinic.name
       await sendReminder(appointment, "reminder_2h", {
         to: appointment.client.phone,
-        contentSid: process.env.TWILIO_CONTENT_REMINDER_2H || "",
+        contentSid: REMINDER_2H_CONTENT_SID,
         variables: {
           "1": appointment.client.name,
           "2": formatTimeIL(appointment.start),
@@ -1221,6 +1221,7 @@ export async function saveClinicProfile(input: {
   businessNumber: string
   name: string
   address: string
+  bitUrl: string
   phone: string
   managerPhone: string
   instagramUrl: string
@@ -1246,6 +1247,7 @@ export async function saveClinicProfile(input: {
       managerName: process.env.CLINIC_MANAGER_NAME || "אורטל",
       businessNumber,
       address: input.address || "",
+      bitUrl: input.bitUrl || "",
       phone: input.phone || "",
       managerPhone: input.managerPhone || "",
       instagramUrl: input.instagramUrl || "",
@@ -1258,6 +1260,7 @@ export async function saveClinicProfile(input: {
       name: input.name || "אורטל ביטון",
       businessNumber,
       address: input.address || "",
+      bitUrl: input.bitUrl || "",
       phone: input.phone || "",
       managerPhone: input.managerPhone || "",
       instagramUrl: input.instagramUrl || "",

@@ -1,0 +1,1 @@
+ALTER TABLE "ClinicProfile" ADD COLUMN "bitUrl" TEXT NOT NULL DEFAULT '';

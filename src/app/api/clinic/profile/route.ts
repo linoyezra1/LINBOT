@@ -9,6 +9,7 @@ export async function POST(request: Request) {
     businessNumber?: string
     name?: string
     address?: string
+    bitUrl?: string
     phone?: string
     managerPhone?: string
     instagramUrl?: string
@@ -24,6 +25,7 @@ export async function POST(request: Request) {
       businessNumber: body.businessNumber || "",
       name: body.name || "",
       address: body.address || "",
+      bitUrl: body.bitUrl || "",
       phone: body.phone || "",
       managerPhone: body.managerPhone || "",
       instagramUrl: body.instagramUrl || "",

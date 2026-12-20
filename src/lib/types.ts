@@ -210,6 +210,7 @@ export type Settings = {
   businessNumber: string
   siteSlug: string
   address: string
+  bitUrl: string
   publicPhone: string
   managerPhone: string
   instagramUrl: string

@@ -210,6 +210,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (!parsed.settings.businessNumber) parsed.settings.businessNumber = ""
       if (!parsed.settings.siteSlug) parsed.settings.siteSlug = parsed.settings.tenantId || "clinic-lin"
       if (!parsed.settings.address) parsed.settings.address = ""
+      if (!parsed.settings.bitUrl) parsed.settings.bitUrl = ""
       if (!parsed.settings.publicPhone) parsed.settings.publicPhone = ""
       if (!parsed.settings.managerPhone) parsed.settings.managerPhone = ""
       if (!parsed.settings.instagramUrl) parsed.settings.instagramUrl = ""

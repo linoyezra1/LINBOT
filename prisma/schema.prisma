@@ -45,6 +45,7 @@ model ClinicProfile {
   managerPhone String              @default("")
   whatsappKey  String              @default("")
   address        String              @default("")
+  bitUrl         String              @default("")
   portfolioUrl   String              @default("")
   businessNumber String              @default("")
   siteSlug       String              @default("")

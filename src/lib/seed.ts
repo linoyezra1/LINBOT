@@ -40,6 +40,7 @@ export function createSeed(): AppData {
       businessNumber: "",
       siteSlug: "clinic-lin",
       address: "",
+      bitUrl: "",
       publicPhone: "",
       managerPhone: "",
       instagramUrl: "",

@@ -7,6 +7,8 @@ function isPublicApi(pathname: string) {
     pathname.startsWith("/api/whatsapp/") ||
     pathname === "/api/calendar" ||
     pathname.startsWith("/api/calendar/") ||
+    pathname === "/api/bit" ||
+    pathname.startsWith("/api/bit/") ||
     pathname === "/api/clinic" ||
     pathname.startsWith("/api/clinic/") ||
     pathname === "/api/portfolio" ||
